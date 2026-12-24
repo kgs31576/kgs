@@ -43,8 +43,7 @@ function SetupScreen() {
 }
 
 function LoginScreen() {
-  const { signIn, signUp, error } = useData();
-  const [mode, setMode] = useState<"in" | "up">("in");
+  const { signIn, error } = useData();
   const [email, setEmail] = useState("");
   const [pass, setPass] = useState("");
   const [msg, setMsg] = useState("");
@@ -54,7 +53,7 @@ function LoginScreen() {
     e.preventDefault();
     if (busy) return;
     setBusy(true); setMsg("");
-    const err = mode === "in" ? await signIn(email, pass) : await signUp(email, pass);
+    const err = await signIn(email, pass);
     if (err) setMsg(err);
     setBusy(false);
   };
@@ -71,16 +70,13 @@ function LoginScreen() {
           <input type="email" required className="mt-1 w-full rounded border px-3 py-2" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
         </label>
         <label className="mt-3 block text-sm font-semibold">Password
-          <input type="password" required className="mt-1 w-full rounded border px-3 py-2" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete={mode === "in" ? "current-password" : "new-password"} />
+          <input type="password" required className="mt-1 w-full rounded border px-3 py-2" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="current-password" />
         </label>
         {(msg || error) && <p className="mt-2 text-sm font-semibold text-red-700">{msg || error}</p>}
         <button disabled={busy} className="mt-5 w-full rounded bg-[#023f30] py-3 font-bold text-white disabled:opacity-60">
-          {busy ? "Please wait…" : mode === "in" ? "Login" : "Create account"}
+          {busy ? "Please wait…" : "Login"}
         </button>
-        <button type="button" onClick={() => { setMode(mode === "in" ? "up" : "in"); setMsg(""); }} className="mt-3 w-full text-center text-sm font-semibold text-[#0b6e4f]">
-          {mode === "in" ? "First time? Create account" : "Already have an account? Login"}
-        </button>
-        <p className="mt-2 text-center text-xs text-gray-500">First account becomes Admin. Admin sets Manager / Accountant / Sales Operator roles in Supabase profiles.</p>
+        <p className="mt-3 text-center text-xs text-gray-500">Staff portal — accounts are created by the Admin only.</p>
       </form>
     </div>
   );

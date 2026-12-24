@@ -15,8 +15,11 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 
--- First user to sign up becomes admin; later users default to sales_operator.
--- Admin then changes roles in Table Editor > profiles (or Settings in app data).
+-- PORTAL STYLE: there is NO public signup in the app (login only).
+-- Accounts are created directly in Supabase Dashboard > Authentication > Users.
+-- The FIRST account created there becomes admin; later accounts default to
+-- sales_operator, and the Admin sets their real role inside the app:
+-- Settings & Radar > Users & Roles.
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -35,6 +38,16 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- Backfill profiles for Auth users that were created BEFORE this SQL ran
+-- (oldest account becomes admin if no admin exists yet).
+insert into public.profiles (id, email, full_name, role)
+select u.id, coalesce(u.email,''), coalesce(u.raw_user_meta_data->>'full_name',''),
+  case when not exists (select 1 from public.profiles where role='admin')
+        and u.id = (select id from auth.users order by created_at limit 1)
+       then 'admin' else 'sales_operator' end
+from auth.users u
+on conflict (id) do nothing;
 
 create or replace function public.current_role()
 returns text language sql stable security definer set search_path = public as $$
@@ -204,10 +217,14 @@ grant execute on function public.current_role() to authenticated;
 grant execute on function public.is_active_user() to authenticated;
 
 -- ============ After running this file ============
--- 1. Authentication > Users: create the 4 users (or use Sign up in the app).
---    The FIRST user created automatically becomes admin.
--- 2. Set the other roles, e.g.:
---    update public.profiles set role='manager'    where email='manager@example.com';
---    update public.profiles set role='accountant' where email='accountant@example.com';
---    update public.profiles set role='sales_operator' where email='sales@example.com';
--- 3. Put NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel env.
+-- 1. Turn OFF public signup: Authentication > Sign In / Providers (or
+--    Settings) > disable "Allow new users to sign up". The app is login-only.
+-- 2. Authentication > Users > Add user: create the ADMIN account FIRST
+--    (email + password, tick Auto Confirm User). First account = admin.
+-- 3. Add the other 3 users the same way (Manager, Accountant, Sales Operator).
+-- 4. Login to the app as Admin > Settings & Radar > Users & Roles:
+--    set each user's role (manager / accountant / sales_operator),
+--    edit name, deactivate, send password reset, or delete access there.
+--    (SQL alternative:
+--     update public.profiles set role='manager' where email='manager@example.com';)
+-- 5. Put NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel env.

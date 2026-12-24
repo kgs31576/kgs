@@ -38,6 +38,14 @@ export type NewItem<C extends CollectionName> = Omit<CollectionItem<C>, "id"> & 
 };
 export type ReplaceRow<C extends CollectionName> = NewItem<C>;
 
+export interface UserProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  isActive: boolean;
+}
+
 export interface DataContextValue {
   db: DB;
   ready: boolean;
@@ -47,8 +55,12 @@ export interface DataContextValue {
   role: UserRole | null;
   error: string;
   signIn: (email: string, password: string) => Promise<string | null>;
-  signUp: (email: string, password: string) => Promise<string | null>;
   signOut: () => Promise<void>;
+  userId: string | null;
+  profiles: UserProfile[];
+  updateProfile: (id: string, patch: Partial<Pick<UserProfile, "fullName" | "role" | "isActive">>) => Promise<string | null>;
+  deleteProfile: (id: string) => Promise<string | null>;
+  sendPasswordReset: (email: string) => Promise<string | null>;
   add: <C extends CollectionName>(coll: C, item: NewItem<C>, clientKey?: string) => string | null;
   update: <C extends CollectionName>(coll: C, id: string, item: Partial<CollectionItem<C>>) => void;
   remove: (coll: CollectionName, id: string) => void;
@@ -168,6 +180,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [role, setRole] = useState<UserRole | null>(null);
   const [error, setError] = useState("");
   const seenKeys = useRef<Set<string>>(new Set());
@@ -189,27 +203,41 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setReady(true);
   }, []);
 
+  const loadProfiles = useCallback(async () => {
+    if (!supabase) return;
+    const { data, error: e } = await supabase.from("profiles")
+      .select("id,email,full_name,role,is_active").order("created_at");
+    if (e) { setError(`Users load failed: ${e.message}`); return; }
+    setProfiles((data ?? []).map((r) => ({
+      id: String(r.id), email: r.email || "", fullName: r.full_name || "",
+      role: r.role as UserRole, isActive: Boolean(r.is_active),
+    })));
+  }, []);
+
   const loadProfile = useCallback(async (uid: string) => {
     if (!supabase) return;
     const { data, error: e } = await supabase.from("profiles").select("role,is_active").eq("id", uid).maybeSingle();
-    if (e || !data) { setError("Profile not found. Run supabase-setup.sql, then sign in again."); setRole(null); return; }
+    if (e || !data) { setError("Profile not found. Ask the Admin to check your account, then sign in again."); setRole(null); return; }
     if (!data.is_active) { setError("This user is deactivated. Ask the Admin."); setRole(null); return; }
     setRole(data.role as UserRole);
-  }, []);
+    if (data.role === "admin") await loadProfiles();
+  }, [loadProfiles]);
 
   useEffect(() => {
     if (!supabase) { setAuthReady(true); return; }
     supabase.auth.getSession().then(async ({ data }) => {
       const user = data.session?.user;
       setUserEmail(user?.email ?? null);
+      setUserId(user?.id ?? null);
       if (user) { await loadProfile(user.id); await loadAll(); }
       setAuthReady(true);
     });
     const { data: sub } = supabase.auth.onAuthStateChange(async (_event, session) => {
       const user = session?.user;
       setUserEmail(user?.email ?? null);
+      setUserId(user?.id ?? null);
       if (user) { setError(""); await loadProfile(user.id); await loadAll(); }
-      else { setRole(null); setDb(emptyDB()); setReady(false); }
+      else { setRole(null); setProfiles([]); setDb(emptyDB()); setReady(false); }
       setAuthReady(true);
     });
     return () => sub.subscription.unsubscribe();
@@ -226,12 +254,35 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return e ? e.message : null;
   }, []);
 
-  const signUp = useCallback(async (email: string, password: string) => {
+  // Portal style: no public signup. Accounts are created by the Admin in
+  // Supabase Dashboard > Authentication > Users; roles are managed in
+  // Settings > Users & Roles (profiles table, admin-only RLS).
+  const updateProfile = useCallback<DataContextValue["updateProfile"]>(async (id, patch) => {
     if (!supabase) return "Supabase env vars are missing.";
-    const { data, error: e } = await supabase.auth.signUp({ email: email.trim(), password });
+    const row: Record<string, unknown> = {};
+    if (patch.fullName !== undefined) row.full_name = patch.fullName;
+    if (patch.role !== undefined) row.role = patch.role;
+    if (patch.isActive !== undefined) row.is_active = patch.isActive;
+    const { error: e } = await supabase.from("profiles").update(row).eq("id", id);
     if (e) return e.message;
-    if (!data.session) return "Account created. Confirm the email from your inbox, then sign in. (Or turn off Confirm email in Supabase Auth settings.)";
+    await loadProfiles();
     return null;
+  }, [loadProfiles]);
+
+  const deleteProfile = useCallback<DataContextValue["deleteProfile"]>(async (id) => {
+    if (!supabase) return "Supabase env vars are missing.";
+    // Deletes the portal profile (access revoked). The Auth login itself is
+    // removed in Supabase Dashboard > Authentication > Users if needed.
+    const { error: e } = await supabase.from("profiles").delete().eq("id", id);
+    if (e) return e.message;
+    await loadProfiles();
+    return null;
+  }, [loadProfiles]);
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    if (!supabase) return "Supabase env vars are missing.";
+    const { error: e } = await supabase.auth.resetPasswordForEmail(email.trim());
+    return e ? e.message : null;
   }, []);
 
   const signOut = useCallback(async () => { await supabase?.auth.signOut(); }, []);
@@ -335,8 +386,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<DataContextValue>(() => ({
     db, ready, configured: supabaseConfigured, authReady, userEmail, role, error,
-    signIn, signUp, signOut, add, update, remove, replace, setSettings, resetDemo, clearAll,
-  }), [db, ready, authReady, userEmail, role, error, signIn, signUp, signOut, add, update, remove, replace, setSettings, resetDemo, clearAll]);
+    signIn, signOut, userId, profiles, updateProfile, deleteProfile, sendPasswordReset,
+    add, update, remove, replace, setSettings, resetDemo, clearAll,
+  }), [db, ready, authReady, userEmail, role, error, signIn, signOut, userId, profiles, updateProfile, deleteProfile, sendPasswordReset, add, update, remove, replace, setSettings, resetDemo, clearAll]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
