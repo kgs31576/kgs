@@ -30,6 +30,14 @@ Hardware trading & stock system (Next.js + Supabase).
    NEXT_PUBLIC_ prefix and never expose it in browser code.
 5. Redeploy after adding env vars.
 
+## After deploy — quick check
+1. Open the live site: only the login screen should show (no Create account).
+2. Sign in as the first Admin created in Supabase.
+3. Settings & Radar → Users & Roles → Create New Account: add the remaining
+   staff accounts and confirm each role can sign in.
+4. Add one product and one sale invoice, then Edit and Delete a test entry
+   to confirm stock and balances reverse correctly before handing over.
+
 ## Run locally
 ```bash
 npm install
