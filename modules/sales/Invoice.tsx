@@ -1,9 +1,9 @@
 'use client';
 import { useMemo, useRef, useState } from 'react';
-import { useData } from '../lib/store';
-import { money, saleBalance, receivableBalance } from '../lib/calc';
-import { exportRows, importFile } from '../lib/excel';
-import type { Sale } from '../lib/types';
+import { useData } from '@/lib/supabase/store';
+import { money, saleBalance, receivableBalance } from '@/lib/core/calc';
+import { exportRows, importFile } from '@/lib/core/excel';
+import type { Sale } from '@/lib/core/types';
 
 type Line = { productId: string; qty: string; rate: string };
 const today = () => new Date().toISOString().slice(0, 10);

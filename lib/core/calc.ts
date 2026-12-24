@@ -1,4 +1,4 @@
-import type { DB, Product, Purchase, Receivable, Payable, Sale } from "./types";
+import type { DB, Product, Purchase, Receivable, Payable, Sale } from "@/lib/core/types";
 
 /** Format a PKR amount, e.g. money(1234567) -> "PKR 1,234,567". */
 export function money(n: number): string {

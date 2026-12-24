@@ -10,8 +10,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { CollectionItem, CollectionName, DB, Settings } from "./types";
-import { supabase, supabaseConfigured } from "./supabase";
+import type { CollectionItem, CollectionName, DB, Settings } from "@/lib/core/types";
+import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 
 /**
  * Supabase-backed data store.

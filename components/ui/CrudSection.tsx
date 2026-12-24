@@ -17,9 +17,9 @@
  */
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { useData } from '../lib/store';
-import { exportRows, importFile } from '../lib/excel';
-import type { CollectionName } from '../lib/types';
+import { useData } from '@/lib/supabase/store';
+import { exportRows, importFile } from '@/lib/core/excel';
+import type { CollectionName } from '@/lib/core/types';
 
 export type CrudRow = { id: string } & Record<string, unknown>;
 

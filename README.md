@@ -11,7 +11,7 @@ Hardware trading & stock system (Next.js + Supabase).
    - Authentication → Users → **Add user**: create the **Admin account first**
      (email + password, tick Auto Confirm User). The first account becomes
      Admin automatically.
-   - Login to the app as Admin → **Settings & Radar → Users & Roles** →
+   - Login to the app as Admin → **Users** →
      **Create New Account**: create Manager / Accountant / Sales Operator
      accounts right there (name, email, password, role). No need to go to
      the Supabase Dashboard for new users. Admin can also edit name/role,
@@ -33,7 +33,7 @@ Hardware trading & stock system (Next.js + Supabase).
 ## After deploy — quick check
 1. Open the live site: only the login screen should show (no Create account).
 2. Sign in as the first Admin created in Supabase.
-3. Settings & Radar → Users & Roles → Create New Account: add the remaining
+3. Users → Create New Account: add the remaining
    staff accounts and confirm each role can sign in.
 4. Add one product and one sale invoice, then Edit and Delete a test entry
    to confirm stock and balances reverse correctly before handing over.
@@ -51,6 +51,13 @@ Edit + Delete is available on every entry for every role. Only Admin sees
 Settings → Users & Roles.
 
 ## Modules
-Dashboard, Sale Purchase (Invoices with print in the client's sample layout, Sales, Purchases), Receivable, Payable, Employee Management, Stock, Reports, Settings & Radar, AI Chat board.
+Dashboard (`/`), Sales (`/sales`, invoices with print in the client's sample layout), Purchases (`/purchases`), Receivable (`/receivable`), Payable (`/payable`), Employees (`/employees`), Stock (`/stock`), Reports (`/reports`), Radar (`/radar`), AI Chat (`/ai-chat`), Settings (`/settings`), Users (`/users`, Admin only).
 
 Every list has Edit + Delete and Excel Import/Export. Save buttons disable while saving; inserts carry a unique client_key in the database, so double clicks cannot create duplicates. All data lives in Supabase Postgres with Row Level Security — nothing in localStorage.
+
+## Project structure
+
+- `app/` — one route folder per module (`app/sales`, `app/purchases`, …); each `page.tsx` only renders its module.
+- `modules/` — one folder per feature (`dashboard`, `sales`, `purchases`, `receivable`, `payable`, `employees`, `stock`, `reports`, `radar`, `ai-chat`, `settings`, `users`); shared helpers in `modules/shared`.
+- `components/layout` — app shell/navigation; `components/auth` — login/setup screens; `components/ui` — shared CRUD table (Edit/Delete/import/export).
+- `lib/core` — types, calculations, Excel; `lib/supabase` — Supabase client + data store; `lib/navigation.ts` — module routes and role access.
