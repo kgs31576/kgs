@@ -58,6 +58,7 @@ export interface DataContextValue {
   signOut: () => Promise<void>;
   userId: string | null;
   profiles: UserProfile[];
+  createUser: (input: { email: string; password: string; fullName: string; role: UserRole }) => Promise<string | null>;
   updateProfile: (id: string, patch: Partial<Pick<UserProfile, "fullName" | "role" | "isActive">>) => Promise<string | null>;
   deleteProfile: (id: string) => Promise<string | null>;
   sendPasswordReset: (email: string) => Promise<string | null>;
@@ -254,9 +255,29 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return e ? e.message : null;
   }, []);
 
-  // Portal style: no public signup. Accounts are created by the Admin in
-  // Supabase Dashboard > Authentication > Users; roles are managed in
-  // Settings > Users & Roles (profiles table, admin-only RLS).
+  // Portal style: no public signup. Only a signed-in Admin creates accounts,
+  // from Settings > Users & Roles through the server API route (the
+  // service_role key stays on the server, never in this browser code).
+  const createUser = useCallback<DataContextValue["createUser"]>(async (input) => {
+    if (!supabase) return "Supabase env vars are missing.";
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) return "Login required.";
+    let response: Response;
+    try {
+      response = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(input),
+      });
+    } catch {
+      return "Network error. Account was not created.";
+    }
+    const result = (await response.json().catch(() => null)) as { error?: string } | null;
+    if (!response.ok) return result?.error || "Account could not be created.";
+    await loadProfiles();
+    return null;
+  }, [loadProfiles]);
   const updateProfile = useCallback<DataContextValue["updateProfile"]>(async (id, patch) => {
     if (!supabase) return "Supabase env vars are missing.";
     const row: Record<string, unknown> = {};
@@ -386,9 +407,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<DataContextValue>(() => ({
     db, ready, configured: supabaseConfigured, authReady, userEmail, role, error,
-    signIn, signOut, userId, profiles, updateProfile, deleteProfile, sendPasswordReset,
+    signIn, signOut, userId, profiles, createUser, updateProfile, deleteProfile, sendPasswordReset,
     add, update, remove, replace, setSettings, resetDemo, clearAll,
-  }), [db, ready, authReady, userEmail, role, error, signIn, signOut, userId, profiles, updateProfile, deleteProfile, sendPasswordReset, add, update, remove, replace, setSettings, resetDemo, clearAll]);
+  }), [db, ready, authReady, userEmail, role, error, signIn, signOut, userId, profiles, createUser, updateProfile, deleteProfile, sendPasswordReset, add, update, remove, replace, setSettings, resetDemo, clearAll]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

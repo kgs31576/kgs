@@ -11,24 +11,29 @@ Hardware trading & stock system (Next.js + Supabase).
    - Authentication → Users → **Add user**: create the **Admin account first**
      (email + password, tick Auto Confirm User). The first account becomes
      Admin automatically.
-   - Add the other 3 users the same way (Manager, Accountant, Sales Operator).
-   - Login to the app as Admin → **Settings & Radar → Users & Roles** and set
-     each user's role there. Admin can also edit name, deactivate a user,
-     send a password-reset email, or delete portal access from that list.
-     (Creating a brand-new login is only possible in the Supabase Dashboard —
-     that needs the service_role key, which is never put in this app.)
+   - Login to the app as Admin → **Settings & Radar → Users & Roles** →
+     **Create New Account**: create Manager / Accountant / Sales Operator
+     accounts right there (name, email, password, role). No need to go to
+     the Supabase Dashboard for new users. Admin can also edit name/role,
+     deactivate a user, send a password-reset email, or delete portal
+     access from that list. Account creation runs through a server API
+     route that first verifies the caller is an active Admin.
 4. Env vars (Vercel → Settings → Environment Variables, and `.env.local` locally):
    ```
    NEXT_PUBLIC_SUPABASE_URL=https://YOUR-PROJECT-REF.supabase.co
    NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR-ANON-PUBLIC-KEY
+   SUPABASE_SERVICE_ROLE_KEY=YOUR-SERVICE-ROLE-SECRET-KEY
    ```
-   Values: Supabase Dashboard → Project Settings → API. Never use service_role.
+   Values: Supabase Dashboard → Project Settings → API.
+   **SUPABASE_SERVICE_ROLE_KEY is a server-only secret** (needed so the Admin
+   can create accounts from Settings). Set it in Vercel env WITHOUT the
+   NEXT_PUBLIC_ prefix and never expose it in browser code.
 5. Redeploy after adding env vars.
 
 ## Run locally
 ```bash
 npm install
-cp .env.example .env.local   # fill in your Supabase URL + anon key
+cp .env.example .env.local   # fill in Supabase URL + anon key + service_role key
 npm run dev
 ```
 

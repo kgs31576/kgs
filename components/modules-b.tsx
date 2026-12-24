@@ -468,6 +468,68 @@ function UserRow({ profile, isSelf, isLastAdmin }: { profile: UserProfile; isSel
   );
 }
 
+function CreateUserForm() {
+  const { createUser } = useData();
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<UserRole>("sales_operator");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const busyRef = useRef(false);
+  const inputCls = "w-full rounded-lg border border-green-200 px-3 py-2 text-sm outline-none focus:border-[#0b6e4f]";
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busyRef.current) return; // duplicate-submit guard
+    busyRef.current = true; setBusy(true); setMsg("");
+    try {
+      const err = await createUser({
+        email: email.trim(), password, fullName: fullName.trim(), role,
+      });
+      if (err) {
+        setMsg(`Failed: ${err}`);
+      } else {
+        setMsg(`Account created for ${email.trim()} (${ROLE_LABELS[role]}). They can login now.`);
+        setFullName(""); setEmail(""); setPassword(""); setRole("sales_operator");
+      }
+    } finally {
+      busyRef.current = false; setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="mt-4 rounded-lg border border-green-100 bg-[#f7fbf8] p-3">
+      <h4 className="font-bold text-[#023f30]">Create New Account</h4>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="text-sm text-gray-600">Full Name
+          <input className={inputCls} value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Full name" autoComplete="off" />
+        </label>
+        <label className="text-sm text-gray-600">Email
+          <input className={inputCls} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="user@example.com" autoComplete="off" />
+        </label>
+        <label className="text-sm text-gray-600">Password
+          <input className={inputCls} type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Minimum 6 characters" autoComplete="new-password" />
+        </label>
+        <label className="text-sm text-gray-600">Role
+          <select className={inputCls} value={role} onChange={(e) => setRole(e.target.value as UserRole)}>
+            {(Object.keys(ROLE_LABELS) as UserRole[]).map((r) => (
+              <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="submit" disabled={busy}
+          className="rounded-lg bg-[#0b6e4f] px-5 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+          {busy ? "Creating..." : "Create Account"}
+        </button>
+        {msg && <span className="text-sm font-semibold text-[#0b6e4f]">{msg}</span>}
+      </div>
+    </form>
+  );
+}
+
 function UsersRoles() {
   const { role, profiles, userId } = useData();
   if (role !== "admin") return null;
@@ -476,10 +538,10 @@ function UsersRoles() {
     <section className="rounded-xl border border-green-100 bg-white p-4">
       <h3 className="text-base font-bold text-[#023f30]">Users &amp; Roles</h3>
       <p className="mt-1 text-sm text-gray-600">
-        This is a staff portal — there is no public signup. To add a user, create the login in
-        Supabase Dashboard → Authentication → Users → Add user (email + password, Auto Confirm),
-        then set their role here. Edit / deactivate / delete access from this list.
+        This is a staff portal — there is no public signup. Only the Admin creates
+        new accounts, right here. Edit / deactivate / delete access from this list.
       </p>
+      <CreateUserForm />
       <div className="mt-3 space-y-3">
         {profiles.length === 0 && <p className="text-sm text-gray-500">No users loaded yet.</p>}
         {profiles.map((profile) => (

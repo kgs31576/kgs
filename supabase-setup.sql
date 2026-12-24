@@ -16,10 +16,10 @@ create table if not exists public.profiles (
 );
 
 -- PORTAL STYLE: there is NO public signup in the app (login only).
--- Accounts are created directly in Supabase Dashboard > Authentication > Users.
--- The FIRST account created there becomes admin; later accounts default to
--- sales_operator, and the Admin sets their real role inside the app:
--- Settings & Radar > Users & Roles.
+-- The FIRST account is created directly in Supabase Dashboard >
+-- Authentication > Users and becomes admin. After that, the Admin creates
+-- every new account inside the app: Settings & Radar > Users & Roles >
+-- Create New Account (server API route, SUPABASE_SERVICE_ROLE_KEY env).
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -221,10 +221,10 @@ grant execute on function public.is_active_user() to authenticated;
 --    Settings) > disable "Allow new users to sign up". The app is login-only.
 -- 2. Authentication > Users > Add user: create the ADMIN account FIRST
 --    (email + password, tick Auto Confirm User). First account = admin.
--- 3. Add the other 3 users the same way (Manager, Accountant, Sales Operator).
--- 4. Login to the app as Admin > Settings & Radar > Users & Roles:
---    set each user's role (manager / accountant / sales_operator),
---    edit name, deactivate, send password reset, or delete access there.
---    (SQL alternative:
---     update public.profiles set role='manager' where email='manager@example.com';)
--- 5. Put NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel env.
+-- 3. Login to the app as Admin > Settings & Radar > Users & Roles >
+--    Create New Account: create Manager / Accountant / Sales Operator
+--    accounts there (name, email, password, role). Edit name/role,
+--    deactivate, send password reset, or delete access from the same list.
+-- 4. Put NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY and
+--    SUPABASE_SERVICE_ROLE_KEY in Vercel env. The service_role key is a
+--    SERVER-ONLY secret: no NEXT_PUBLIC_ prefix, never in browser code.

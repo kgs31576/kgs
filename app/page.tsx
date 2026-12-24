@@ -33,10 +33,10 @@ function SetupScreen() {
           <li>Create a Supabase project.</li>
           <li>Run <code>supabase-setup.sql</code> in Supabase SQL Editor.</li>
           <li>Add env vars in Vercel (and redeploy):
-            <pre className="mt-1 overflow-x-auto rounded bg-gray-100 p-2 text-xs">NEXT_PUBLIC_SUPABASE_URL{"\n"}NEXT_PUBLIC_SUPABASE_ANON_KEY</pre>
+            <pre className="mt-1 overflow-x-auto rounded bg-gray-100 p-2 text-xs">NEXT_PUBLIC_SUPABASE_URL{"\n"}NEXT_PUBLIC_SUPABASE_ANON_KEY{"\n"}SUPABASE_SERVICE_ROLE_KEY</pre>
           </li>
         </ol>
-        <p className="mt-3 text-xs text-gray-500">Values: Supabase Dashboard → Project Settings → API. Never use the service_role key here.</p>
+        <p className="mt-3 text-xs text-gray-500">Values: Supabase Dashboard → Project Settings → API. SUPABASE_SERVICE_ROLE_KEY is a server-only secret for Admin account creation — set it in Vercel env WITHOUT the NEXT_PUBLIC_ prefix, never expose it in the browser.</p>
       </div>
     </div>
   );
