@@ -10,164 +10,155 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type {
-  CollectionItem,
-  CollectionName,
-  DB,
-  Settings,
-} from "./types";
+import type { CollectionItem, CollectionName, DB, Settings } from "./types";
+import { supabase, supabaseConfigured } from "./supabase";
 
 /**
- * Client-side data store.
+ * Supabase-backed data store.
  *
- * The whole database lives in React state and is mirrored to localStorage
- * under STORAGE_KEY, so data survives reloads on the same browser. On the
- * very first run (nothing stored yet) removable demo data is seeded; it can
- * be wiped with clearAll() or restored with resetDemo() from Settings.
+ * All records live in Supabase Postgres (see supabase-setup.sql); nothing is
+ * stored in localStorage. Reads load every collection after sign-in.
+ * Writes are optimistic in React state and then saved to Supabase; a failed
+ * save is shown in `error` and the data is reloaded from the server.
+ * Duplicate guard: every insert carries a unique client_key, so a double
+ * click / retry can never create two entries (unique constraint in DB).
  */
 
-export const STORAGE_KEY = "ehsan-kgs-hardware-v1";
+export type UserRole = "admin" | "manager" | "accountant" | "sales_operator";
 
-/** Item accepted by add(): the record fields, with id optional. */
+export const ROLE_LABELS: Record<UserRole, string> = {
+  admin: "Admin / Owner",
+  manager: "Manager",
+  accountant: "Accountant",
+  sales_operator: "Sales Operator",
+};
+
 export type NewItem<C extends CollectionName> = Omit<CollectionItem<C>, "id"> & {
   id?: string;
 };
-
-/** Row accepted by replace(): the record fields, with id optional. */
 export type ReplaceRow<C extends CollectionName> = NewItem<C>;
 
 export interface DataContextValue {
   db: DB;
-  /** True once stored data (or the demo seed) has been loaded. */
   ready: boolean;
-  /**
-   * Add a record and return its id. Pass a stable `clientKey` (one per
-   * form submission) to guard against duplicates: a repeat add with the
-   * same key in this session is ignored and returns null, so a double or
-   * triple click can never create duplicate entries.
-   */
-  add: <C extends CollectionName>(
-    coll: C,
-    item: NewItem<C>,
-    clientKey?: string,
-  ) => string | null;
-  /** Patch a record by id (a full record works too). */
-  update: <C extends CollectionName>(
-    coll: C,
-    id: string,
-    item: Partial<CollectionItem<C>>,
-  ) => void;
+  configured: boolean;
+  authReady: boolean;
+  userEmail: string | null;
+  role: UserRole | null;
+  error: string;
+  signIn: (email: string, password: string) => Promise<string | null>;
+  signUp: (email: string, password: string) => Promise<string | null>;
+  signOut: () => Promise<void>;
+  add: <C extends CollectionName>(coll: C, item: NewItem<C>, clientKey?: string) => string | null;
+  update: <C extends CollectionName>(coll: C, id: string, item: Partial<CollectionItem<C>>) => void;
   remove: (coll: CollectionName, id: string) => void;
-  /** Replace a whole collection, e.g. after an Excel import. */
   replace: <C extends CollectionName>(coll: C, rows: ReplaceRow<C>[]) => void;
   setSettings: (settings: Partial<Settings>) => void;
-  /** Restore the demo data, replacing everything currently stored. */
   resetDemo: () => void;
-  /** Remove all records (business settings are kept). */
   clearAll: () => void;
 }
 
 const DataContext = createContext<DataContextValue | null>(null);
 
-let idCounter = 0;
-
-/** Generate a unique record id. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function newId(): string {
-  idCounter += 1;
-  const random =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : Math.random().toString(36).slice(2, 10);
-  return `${Date.now().toString(36)}-${idCounter.toString(36)}-${random}`;
+  return crypto.randomUUID();
 }
+const asUuid = (id?: string) => (id && UUID_RE.test(id) ? id : newId());
 
 const COLLECTIONS: CollectionName[] = [
-  "products",
-  "sales",
-  "purchases",
-  "receivables",
-  "payables",
-  "employees",
+  "products", "sales", "purchases", "receivables", "payables", "employees",
 ];
+
+/** App field -> database column, per collection. */
+const FIELD_MAP: Record<CollectionName, Record<string, string>> = {
+  products: { name: "name", unit: "unit", openingQty: "opening_qty", minQty: "min_qty", buyPrice: "buy_price", sellPrice: "sell_price" },
+  sales: { date: "entry_date", party: "party", productId: "product_id", qty: "qty", rate: "rate", paid: "paid", dueDate: "due_date", chequeDate: "cheque_date", note: "note", invoiceNo: "invoice_no", address: "address", saleType: "sale_type", previousBalance: "previous_balance" },
+  purchases: { date: "entry_date", vendor: "vendor", productId: "product_id", qty: "qty", rate: "rate", paid: "paid", dueDate: "due_date", chequeDate: "cheque_date", note: "note" },
+  receivables: { date: "entry_date", party: "party", amount: "amount", received: "received", dueDate: "due_date", chequeDate: "cheque_date", note: "note" },
+  payables: { date: "entry_date", vendor: "vendor", amount: "amount", paid: "paid", dueDate: "due_date", chequeDate: "cheque_date", note: "note" },
+  employees: { name: "name", role: "role", phone: "phone", salary: "salary", advance: "advance", joinDate: "join_date" },
+};
+const DATE_FIELDS = new Set(["date", "dueDate", "chequeDate", "joinDate"]);
+const NUMBER_FIELDS = new Set(["openingQty", "minQty", "buyPrice", "sellPrice", "qty", "rate", "paid", "previousBalance", "amount", "received", "salary", "advance"]);
+
+function toRow(coll: CollectionName, item: Record<string, unknown>): Record<string, unknown> {
+  const row: Record<string, unknown> = {};
+  for (const [field, col] of Object.entries(FIELD_MAP[coll])) {
+    if (!(field in item)) continue;
+    const v = item[field];
+    if (DATE_FIELDS.has(field)) row[col] = v ? String(v).slice(0, 10) : null;
+    else if (field === "productId") row[col] = v && UUID_RE.test(String(v)) ? v : null;
+    else if (NUMBER_FIELDS.has(field)) row[col] = Number(v) || 0;
+    else row[col] = v ?? "";
+  }
+  return row;
+}
+
+function fromRow(coll: CollectionName, row: Record<string, unknown>): Record<string, unknown> {
+  const item: Record<string, unknown> = { id: String(row.id) };
+  for (const [field, col] of Object.entries(FIELD_MAP[coll])) {
+    const v = row[col];
+    if (DATE_FIELDS.has(field)) item[field] = v ? String(v).slice(0, 10) : "";
+    else if (NUMBER_FIELDS.has(field)) item[field] = Number(v) || 0;
+    else item[field] = v == null ? "" : String(v);
+  }
+  return item;
+}
 
 function emptyDB(settings?: Settings): DB {
   return {
-    products: [],
-    sales: [],
-    purchases: [],
-    receivables: [],
-    payables: [],
-    employees: [],
+    products: [], sales: [], purchases: [], receivables: [], payables: [], employees: [],
     settings: settings ?? { businessName: "Ehsan KGS Hardware", owner: "", phone: "0554808273", address: "Gujranwala" },
   };
 }
 
-/** Fill in any missing collections/settings so old or partial data is safe. */
-function normalizeDB(raw: unknown): DB | null {
-  if (!raw || typeof raw !== "object") return null;
-  const source = raw as Partial<DB>;
-  const db = emptyDB();
-  for (const coll of COLLECTIONS) {
-    const rows = source[coll];
-    if (Array.isArray(rows)) {
-      (db[coll] as unknown[]) = rows.filter(
-        (row) => row && typeof row === "object",
-      );
-    }
-  }
-  if (source.settings && typeof source.settings === "object") {
-    db.settings = {
-      businessName: String(source.settings.businessName ?? "Ehsan KGS Hardware"),
-      owner: String(source.settings.owner ?? ""),
-      phone: String(source.settings.phone ?? "0554808273"),
-      address: String(source.settings.address ?? "Gujranwala"),
-    };
-  }
-  return db;
-}
-
-/** ISO date `offsetDays` from today (negative = in the past). */
 function dateOffset(offsetDays: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() + offsetDays);
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
   const pad = (v: number) => String(v).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/**
- * Demo data with dates relative to today, so there is always a mix of
- * recent entries, an overdue receivable/payable, a cheque due soon and
- * low-stock products. Fully removable via clearAll().
- */
+/** Demo rows inserted into Supabase by resetDemo() (fixed UUIDs). */
 export function demoDB(): DB {
+  const P = {
+    hammer: "11111111-1111-4111-8111-111111111111",
+    drill: "22222222-2222-4222-8222-222222222222",
+    screws: "33333333-3333-4333-8333-333333333333",
+    pipe: "44444444-4444-4444-8444-444444444444",
+    paint: "55555555-5555-4555-8555-555555555555",
+    lock: "66666666-6666-4666-8666-666666666666",
+  };
+  const id = (n: number) => `99999999-9999-4999-8999-${String(n).padStart(12, "0")}`;
   return {
     settings: { businessName: "Ehsan KGS Hardware", owner: "", phone: "0554808273", address: "Gujranwala" },
     products: [
-      { id: "demo-hammer", name: "Claw Hammer 16oz", unit: "pcs", openingQty: 120, minQty: 20, buyPrice: 650, sellPrice: 850 },
-      { id: "demo-drill", name: "Drill Machine 13mm", unit: "pcs", openingQty: 45, minQty: 10, buyPrice: 8500, sellPrice: 10500 },
-      { id: "demo-screws", name: "Wood Screws 2 inch (Box)", unit: "box", openingQty: 300, minQty: 50, buyPrice: 450, sellPrice: 600 },
-      { id: "demo-pipe", name: "PVC Pipe 1 inch", unit: "pcs", openingQty: 200, minQty: 40, buyPrice: 900, sellPrice: 1150 },
-      { id: "demo-paint", name: "Enamel Paint 4L", unit: "tin", openingQty: 60, minQty: 15, buyPrice: 4200, sellPrice: 5200 },
-      { id: "demo-lock", name: "Door Lock Set", unit: "set", openingQty: 80, minQty: 20, buyPrice: 1800, sellPrice: 2400 },
+      { id: P.hammer, name: "Claw Hammer 16oz", unit: "pcs", openingQty: 120, minQty: 20, buyPrice: 650, sellPrice: 850 },
+      { id: P.drill, name: "Drill Machine 13mm", unit: "pcs", openingQty: 45, minQty: 10, buyPrice: 8500, sellPrice: 10500 },
+      { id: P.screws, name: "Wood Screws 2 inch (Box)", unit: "box", openingQty: 300, minQty: 50, buyPrice: 450, sellPrice: 600 },
+      { id: P.pipe, name: "PVC Pipe 1 inch", unit: "pcs", openingQty: 200, minQty: 40, buyPrice: 900, sellPrice: 1150 },
+      { id: P.paint, name: "Enamel Paint 4L", unit: "tin", openingQty: 60, minQty: 15, buyPrice: 4200, sellPrice: 5200 },
+      { id: P.lock, name: "Door Lock Set", unit: "set", openingQty: 80, minQty: 20, buyPrice: 1800, sellPrice: 2400 },
     ],
     purchases: [
-      { id: "demo-pur-1", date: dateOffset(-12), vendor: "Lahore Hardware Wholesale", productId: "demo-drill", qty: 20, rate: 8500, paid: 170000, dueDate: "", chequeDate: "", note: "Paid in full" },
-      { id: "demo-pur-2", date: dateOffset(-6), vendor: "Gujranwala Tools Co.", productId: "demo-screws", qty: 100, rate: 450, paid: 20000, dueDate: dateOffset(4), chequeDate: "", note: "Balance due" },
+      { id: id(1), date: dateOffset(-12), vendor: "Lahore Hardware Wholesale", productId: P.drill, qty: 20, rate: 8500, paid: 170000, dueDate: "", chequeDate: "", note: "Paid in full" },
+      { id: id(2), date: dateOffset(-6), vendor: "Gujranwala Tools Co.", productId: P.screws, qty: 100, rate: 450, paid: 20000, dueDate: dateOffset(4), chequeDate: "", note: "Balance due" },
     ],
     sales: [
-      { id: "demo-sale-1", date: dateOffset(-2), party: "Ahmed Traders", productId: "demo-hammer", qty: 10, rate: 850, paid: 8500, dueDate: "", chequeDate: "", note: "", invoiceNo: "16806", address: "Gujranwala", saleType: "Inter City Sale", previousBalance: 0 },
-      { id: "demo-sale-2", date: dateOffset(-2), party: "Ahmed Traders", productId: "demo-lock", qty: 5, rate: 2400, paid: 0, dueDate: dateOffset(7), chequeDate: "", note: "", invoiceNo: "16806", address: "Gujranwala", saleType: "Inter City Sale", previousBalance: 0 },
-      { id: "demo-sale-3", date: dateOffset(-1), party: "City Construction", productId: "demo-pipe", qty: 40, rate: 1150, paid: 20000, dueDate: dateOffset(10), chequeDate: "", note: "", invoiceNo: "16807", address: "Sialkot Road, Gujranwala", saleType: "Inter City Sale", previousBalance: 15000 },
+      { id: id(3), date: dateOffset(-2), party: "Ahmed Traders", productId: P.hammer, qty: 10, rate: 850, paid: 8500, dueDate: "", chequeDate: "", note: "", invoiceNo: "16806", address: "Gujranwala", saleType: "Inter City Sale", previousBalance: 0 },
+      { id: id(4), date: dateOffset(-2), party: "Ahmed Traders", productId: P.lock, qty: 5, rate: 2400, paid: 0, dueDate: dateOffset(7), chequeDate: "", note: "", invoiceNo: "16806", address: "Gujranwala", saleType: "Inter City Sale", previousBalance: 0 },
+      { id: id(5), date: dateOffset(-1), party: "City Construction", productId: P.pipe, qty: 40, rate: 1150, paid: 20000, dueDate: dateOffset(10), chequeDate: "", note: "", invoiceNo: "16807", address: "Sialkot Road, Gujranwala", saleType: "Inter City Sale", previousBalance: 15000 },
     ],
     receivables: [
-      { id: "demo-rec-1", date: dateOffset(-15), party: "City Construction", amount: 15000, received: 0, dueDate: dateOffset(5), chequeDate: "", note: "Previous balance" },
+      { id: id(6), date: dateOffset(-15), party: "City Construction", amount: 15000, received: 0, dueDate: dateOffset(5), chequeDate: "", note: "Previous balance" },
     ],
     payables: [
-      { id: "demo-pay-1", date: dateOffset(-6), vendor: "Gujranwala Tools Co.", amount: 25000, paid: 0, dueDate: dateOffset(4), chequeDate: "", note: "" },
+      { id: id(7), date: dateOffset(-6), vendor: "Gujranwala Tools Co.", amount: 25000, paid: 0, dueDate: dateOffset(4), chequeDate: "", note: "" },
     ],
     employees: [
-      { id: "demo-emp-1", name: "Ali Hassan", role: "Manager", phone: "0301 1111111", salary: 80000, advance: 10000, joinDate: dateOffset(-365) },
-      { id: "demo-emp-2", name: "Usman Tariq", role: "Salesman", phone: "0302 2222222", salary: 55000, advance: 0, joinDate: dateOffset(-180) },
+      { id: id(8), name: "Ali Hassan", role: "Manager", phone: "0301 1111111", salary: 80000, advance: 10000, joinDate: dateOffset(-365) },
+      { id: id(9), name: "Usman Tariq", role: "Salesman", phone: "0302 2222222", salary: 55000, advance: 0, joinDate: dateOffset(-180) },
     ],
   };
 }
@@ -175,115 +166,183 @@ export function demoDB(): DB {
 export function DataProvider({ children }: { children: ReactNode }) {
   const [db, setDb] = useState<DB>(() => emptyDB());
   const [ready, setReady] = useState(false);
-  const hydratedRef = useRef(false);
-  const seenClientKeysRef = useRef<Set<string>>(new Set());
+  const [authReady, setAuthReady] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [role, setRole] = useState<UserRole | null>(null);
+  const [error, setError] = useState("");
+  const seenKeys = useRef<Set<string>>(new Set());
 
-  // Load stored data once on mount; seed demo data on the very first run.
-  useEffect(() => {
-    let initial: DB | null = null;
-    try {
-      const stored = window.localStorage.getItem(STORAGE_KEY);
-      if (stored) initial = normalizeDB(JSON.parse(stored));
-    } catch {
-      initial = null;
+  const loadAll = useCallback(async () => {
+    if (!supabase) return;
+    const next = emptyDB();
+    for (const coll of COLLECTIONS) {
+      const { data, error: e } = await supabase.from(coll).select("*").order("created_at");
+      if (e) { setError(`Load failed (${coll}): ${e.message}. Did you run supabase-setup.sql?`); return; }
+      (next[coll] as unknown[]) = (data ?? []).map((r) => fromRow(coll, r as Record<string, unknown>));
     }
-    setDb(initial ?? demoDB());
-    hydratedRef.current = true;
+    const { data: s } = await supabase.from("business_settings").select("*").eq("id", 1).maybeSingle();
+    if (s) next.settings = {
+      businessName: s.business_name || "Ehsan KGS Hardware",
+      owner: s.owner || "", phone: s.phone || "", address: s.address || "",
+    };
+    setDb(next);
     setReady(true);
   }, []);
 
-  // Mirror every change to localStorage, but never before hydration,
-  // so the initial empty state cannot overwrite stored data.
+  const loadProfile = useCallback(async (uid: string) => {
+    if (!supabase) return;
+    const { data, error: e } = await supabase.from("profiles").select("role,is_active").eq("id", uid).maybeSingle();
+    if (e || !data) { setError("Profile not found. Run supabase-setup.sql, then sign in again."); setRole(null); return; }
+    if (!data.is_active) { setError("This user is deactivated. Ask the Admin."); setRole(null); return; }
+    setRole(data.role as UserRole);
+  }, []);
+
   useEffect(() => {
-    if (!hydratedRef.current) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-    } catch {
-      // Storage full or unavailable — the app keeps working in memory.
-    }
-  }, [db]);
+    if (!supabase) { setAuthReady(true); return; }
+    supabase.auth.getSession().then(async ({ data }) => {
+      const user = data.session?.user;
+      setUserEmail(user?.email ?? null);
+      if (user) { await loadProfile(user.id); await loadAll(); }
+      setAuthReady(true);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange(async (_event, session) => {
+      const user = session?.user;
+      setUserEmail(user?.email ?? null);
+      if (user) { setError(""); await loadProfile(user.id); await loadAll(); }
+      else { setRole(null); setDb(emptyDB()); setReady(false); }
+      setAuthReady(true);
+    });
+    return () => sub.subscription.unsubscribe();
+  }, [loadAll, loadProfile]);
+
+  const fail = useCallback((action: string, message: string) => {
+    setError(`${action} failed: ${message}`);
+    void loadAll();
+  }, [loadAll]);
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    if (!supabase) return "Supabase env vars are missing.";
+    const { error: e } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    return e ? e.message : null;
+  }, []);
+
+  const signUp = useCallback(async (email: string, password: string) => {
+    if (!supabase) return "Supabase env vars are missing.";
+    const { data, error: e } = await supabase.auth.signUp({ email: email.trim(), password });
+    if (e) return e.message;
+    if (!data.session) return "Account created. Confirm the email from your inbox, then sign in. (Or turn off Confirm email in Supabase Auth settings.)";
+    return null;
+  }, []);
+
+  const signOut = useCallback(async () => { await supabase?.auth.signOut(); }, []);
 
   const add = useCallback<DataContextValue["add"]>((coll, item, clientKey) => {
-    if (clientKey) {
-      const guardKey = `${coll}:${clientKey}`;
-      if (seenClientKeysRef.current.has(guardKey)) return null;
-      seenClientKeysRef.current.add(guardKey);
-    }
-    const id = item.id && item.id.trim() ? item.id : newId();
+    const key = clientKey ? `${coll}:${clientKey}` : `${coll}:${newId()}`;
+    if (seenKeys.current.has(key)) return null;
+    seenKeys.current.add(key);
+    const id = asUuid(item.id);
     const record = { ...item, id } as CollectionItem<typeof coll>;
-    setDb((prev) => ({
-      ...prev,
-      [coll]: [...prev[coll], record],
-    }));
+    setDb((prev) => ({ ...prev, [coll]: [...prev[coll], record] }));
+    if (supabase) {
+      const row = { ...toRow(coll, item as Record<string, unknown>), id, client_key: key };
+      supabase.from(coll).insert(row).then(({ error: e }) => {
+        // 23505 = duplicate client_key: already saved, not an error.
+        if (e && e.code !== "23505") fail("Save", e.message);
+      });
+    }
     return id;
-  }, []);
+  }, [fail]);
 
   const update = useCallback<DataContextValue["update"]>((coll, id, item) => {
     setDb((prev) => ({
       ...prev,
-      [coll]: prev[coll].map((row) =>
-        row.id === id ? { ...row, ...item, id } : row,
-      ),
+      [coll]: prev[coll].map((row) => (row.id === id ? { ...row, ...item, id } : row)),
     }));
-  }, []);
+    if (supabase) {
+      supabase.from(coll).update({ ...toRow(coll, item as Record<string, unknown>), updated_at: new Date().toISOString() })
+        .eq("id", id).then(({ error: e }) => { if (e) fail("Update", e.message); });
+    }
+  }, [fail]);
 
   const remove = useCallback<DataContextValue["remove"]>((coll, id) => {
-    setDb((prev) => ({
-      ...prev,
-      [coll]: prev[coll].filter((row) => row.id !== id),
-    }));
-  }, []);
+    setDb((prev) => ({ ...prev, [coll]: prev[coll].filter((row) => row.id !== id) }));
+    if (supabase) {
+      supabase.from(coll).delete().eq("id", id).then(({ error: e }) => { if (e) fail("Delete", e.message); });
+    }
+  }, [fail]);
 
   const replace = useCallback<DataContextValue["replace"]>((coll, rows) => {
-    const records = rows.map((row) => ({
-      ...row,
-      id: row.id && row.id.trim() ? row.id : newId(),
-    }));
+    const records = rows.map((row) => ({ ...row, id: asUuid(row.id) }));
     setDb((prev) => ({ ...prev, [coll]: records }));
-  }, []);
+    if (supabase) {
+      (async () => {
+        const del = await supabase.from(coll).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        if (del.error) return fail("Import", del.error.message);
+        if (records.length) {
+          const ins = await supabase.from(coll).insert(
+            records.map((r) => ({ ...toRow(coll, r as Record<string, unknown>), id: r.id, client_key: `${coll}:import:${r.id}` })),
+          );
+          if (ins.error) fail("Import", ins.error.message);
+        }
+      })();
+    }
+  }, [fail]);
 
-  const setSettings = useCallback<DataContextValue["setSettings"]>(
-    (settings) => {
-      setDb((prev) => ({
-        ...prev,
-        settings: { ...prev.settings, ...settings },
-      }));
-    },
-    [],
-  );
-
-  const resetDemo = useCallback(() => {
-    seenClientKeysRef.current.clear();
-    setDb(demoDB());
-  }, []);
+  const setSettings = useCallback<DataContextValue["setSettings"]>((settings) => {
+    setDb((prev) => ({ ...prev, settings: { ...prev.settings, ...settings } }));
+    if (supabase) {
+      const row: Record<string, unknown> = { id: 1, updated_at: new Date().toISOString() };
+      if (settings.businessName !== undefined) row.business_name = settings.businessName;
+      if (settings.owner !== undefined) row.owner = settings.owner;
+      if (settings.phone !== undefined) row.phone = settings.phone;
+      if (settings.address !== undefined) row.address = settings.address;
+      supabase.from("business_settings").upsert(row).then(({ error: e }) => { if (e) fail("Settings save", e.message); });
+    }
+  }, [fail]);
 
   const clearAll = useCallback(() => {
-    seenClientKeysRef.current.clear();
+    seenKeys.current.clear();
     setDb((prev) => emptyDB(prev.settings));
-  }, []);
+    if (supabase) {
+      (async () => {
+        for (const coll of [...COLLECTIONS].reverse()) {
+          const { error: e } = await supabase.from(coll).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+          if (e) return fail("Clear data", e.message);
+        }
+      })();
+    }
+  }, [fail]);
 
-  const value = useMemo<DataContextValue>(
-    () => ({
-      db,
-      ready,
-      add,
-      update,
-      remove,
-      replace,
-      setSettings,
-      resetDemo,
-      clearAll,
-    }),
-    [db, ready, add, update, remove, replace, setSettings, resetDemo, clearAll],
-  );
+  const resetDemo = useCallback(() => {
+    seenKeys.current.clear();
+    const demo = demoDB();
+    setDb(demo);
+    if (supabase) {
+      (async () => {
+        for (const coll of [...COLLECTIONS].reverse()) {
+          await supabase.from(coll).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        }
+        for (const coll of COLLECTIONS) {
+          const rows = (demo[coll] as unknown as Record<string, unknown>[]).map((r) => ({
+            ...toRow(coll, r), id: r.id, client_key: `${coll}:demo:${r.id}`,
+          }));
+          const { error: e } = await supabase.from(coll).insert(rows);
+          if (e) return fail("Demo data", e.message);
+        }
+      })();
+    }
+  }, [fail]);
+
+  const value = useMemo<DataContextValue>(() => ({
+    db, ready, configured: supabaseConfigured, authReady, userEmail, role, error,
+    signIn, signUp, signOut, add, update, remove, replace, setSettings, resetDemo, clearAll,
+  }), [db, ready, authReady, userEmail, role, error, signIn, signUp, signOut, add, update, remove, replace, setSettings, resetDemo, clearAll]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
 
 export function useData(): DataContextValue {
   const ctx = useContext(DataContext);
-  if (!ctx) {
-    throw new Error("useData must be used inside <DataProvider>");
-  }
+  if (!ctx) throw new Error("useData must be used inside <DataProvider>");
   return ctx;
 }
