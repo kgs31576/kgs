@@ -4,6 +4,10 @@ reset role;
 
 create extension if not exists pgcrypto;
 
+-- Schema access for the API roles. Without USAGE on public, PostgREST
+-- reports: permission denied for table profiles (and every other table).
+grant usage on schema public to anon, authenticated, service_role;
+
 -- ============ Profiles / roles ============
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -14,6 +18,12 @@ create table if not exists public.profiles (
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+-- Table grants immediately (not only at the end of the file), so a partial
+-- run can never leave profiles unreadable: RLS policies do not replace
+-- table-level GRANTs, and missing grants = "permission denied for table".
+grant select, insert, update, delete on public.profiles to authenticated;
+grant all on public.profiles to service_role;
 
 -- PORTAL STYLE: there is NO public signup in the app (login only).
 -- The FIRST account is created directly in Supabase Dashboard >
@@ -58,6 +68,13 @@ create or replace function public.is_active_user()
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.profiles where id = auth.uid() and is_active)
 $$;
+
+-- Helper functions run inside RLS policies as the authenticated role, so
+-- that role needs EXECUTE. handle_new_user is trigger-only (security
+-- definer, owned by postgres) and must not be callable by API roles.
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+grant execute on function public.current_role() to authenticated, service_role;
+grant execute on function public.is_active_user() to authenticated, service_role;
 
 -- ============ Business tables ============
 create table if not exists public.products (
@@ -167,6 +184,15 @@ create index if not exists purchases_entry_date_idx on public.purchases(entry_da
 create index if not exists receivables_due_idx on public.receivables(due_date);
 create index if not exists payables_due_idx on public.payables(due_date);
 
+grant select, insert, update, delete on
+  public.products, public.sales, public.purchases, public.receivables,
+  public.payables, public.employees, public.business_settings
+  to authenticated;
+grant all on
+  public.products, public.sales, public.purchases, public.receivables,
+  public.payables, public.employees, public.business_settings
+  to service_role;
+
 -- ============ Row Level Security ============
 -- NOTE (permanent rule): Edit + Delete on every entry for every role.
 -- All four roles can insert/update/delete business entries. Role limits are
@@ -208,13 +234,24 @@ create policy settings_write on public.business_settings for all to authenticate
   using (public.current_role() in ('admin','manager'))
   with check (public.current_role() in ('admin','manager'));
 
--- ============ Grants (RLS does not replace table grants) ============
+-- ============ Grants, repeated at the end (RLS does not replace grants) ==
+-- If you previously hit "permission denied for table profiles", re-running
+-- this whole updated file fixes it: these grants are what was missing.
+grant usage on schema public to anon, authenticated, service_role;
 grant select, insert, update, delete on
   public.profiles, public.products, public.sales, public.purchases,
   public.receivables, public.payables, public.employees, public.business_settings
   to authenticated;
-grant execute on function public.current_role() to authenticated;
-grant execute on function public.is_active_user() to authenticated;
+grant all on
+  public.profiles, public.products, public.sales, public.purchases,
+  public.receivables, public.payables, public.employees, public.business_settings
+  to service_role;
+grant execute on function public.current_role() to authenticated, service_role;
+grant execute on function public.is_active_user() to authenticated, service_role;
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+
+-- Make PostgREST pick up the new grants/policies immediately.
+notify pgrst, 'reload schema';
 
 -- ============ After running this file ============
 -- 1. Turn OFF public signup: Authentication > Sign In / Providers (or
