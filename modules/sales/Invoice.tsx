@@ -76,6 +76,10 @@ export function Invoices() {
   const [printLines, setPrintLines] = useState<Sale[] | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const sessionKeyRef = useRef('');
+  const sessionCounterRef = useRef(0);
+  const importingRef = useRef(false);
+  const [importing, setImporting] = useState(false);
   const nextNo = useMemo(() => String(Math.max(16807, ...db.sales.map(s => Number(s.invoiceNo) || 0)) + 1), [db.sales]);
   const blank = () => ({ party: '', address: '', date: today(), invoiceNo: nextNo, saleType: 'Inter City Sale', paid: '', previous: '', lines: [{ productId: db.products[0]?.id ?? '', qty: '', rate: '' }] as Line[] });
   const [form, setForm] = useState(blank);
@@ -90,10 +94,11 @@ export function Invoices() {
   const total = form.lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
   const previous = form.previous === '' ? autoPrevious(form.party, editing ?? undefined) : Number(form.previous) || 0;
 
-  function openNew() { setEditing(null); setForm(blank()); setShowForm(true); }
+  function openNew() { setEditing(null); sessionKeyRef.current = `invoice-${nextNo}-${++sessionCounterRef.current}`; setForm(blank()); setShowForm(true); }
   function openEdit(no: string, lines: Sale[]) {
     const f = lines[0];
     setEditing(no);
+    sessionKeyRef.current = `invoice-edit-${no}-${++sessionCounterRef.current}`;
     setForm({ party: f.party, address: f.address ?? '', date: f.date, invoiceNo: no, saleType: f.saleType ?? 'Inter City Sale', paid: String(lines.reduce((s, l) => s + l.paid, 0) || ''), previous: String(f.previousBalance ?? 0), lines: lines.map(l => ({ productId: l.productId, qty: String(l.qty), rate: String(l.rate) })) });
     setShowForm(true);
   }
@@ -101,7 +106,7 @@ export function Invoices() {
     if (savingRef.current) return;
     if (!form.party.trim() || !form.lines.some(l => l.productId && Number(l.qty) > 0)) { alert('Customer name aur kam az kam ek product line lazmi hai.'); return; }
     savingRef.current = true; setSaving(true);
-    const key = `invoice-${form.invoiceNo}-${Date.now()}`;
+    const key = sessionKeyRef.current || `invoice-${form.invoiceNo}`;
     if (editing) db.sales.filter(s => s.invoiceNo === editing).forEach(s => remove('sales', s.id));
     let paidLeft = Number(form.paid) || 0;
     form.lines.filter(l => l.productId && Number(l.qty) > 0).forEach((l, i) => {
@@ -112,19 +117,23 @@ export function Invoices() {
     setTimeout(() => { savingRef.current = false; setSaving(false); setShowForm(false); }, 300);
   }
   async function importExcel(file: File) {
+    if (importingRef.current) return;
+    importingRef.current = true; setImporting(true);
+    try {
     const rows = await importFile(file) as Record<string, unknown>[];
     rows.forEach((r, i) => {
       const product = db.products.find(p => p.name.toLowerCase() === String(r.Product ?? r.product ?? '').toLowerCase()) ?? db.products[0];
       if (!product) return;
-      add('sales', { date: String(r.Date ?? today()).slice(0, 10), party: String(r.Customer ?? r.Party ?? ''), productId: product.id, qty: Number(r.Qty ?? r.QTY ?? 0), rate: Number(r.Rate ?? r.RATE ?? 0), paid: Number(r.Paid ?? 0), dueDate: '', chequeDate: '', note: '', invoiceNo: String(r.InvoiceNo ?? nextNo), address: String(r.Address ?? ''), saleType: String(r.SaleType ?? 'Inter City Sale'), previousBalance: Number(r.Previous ?? 0) }, `import-${Date.now()}-${i}`);
+      add('sales', { date: String(r.Date ?? today()).slice(0, 10), party: String(r.Customer ?? r.Party ?? ''), productId: product.id, qty: Number(r.Qty ?? r.QTY ?? 0), rate: Number(r.Rate ?? r.RATE ?? 0), paid: Number(r.Paid ?? 0), dueDate: '', chequeDate: '', note: '', invoiceNo: String(r.InvoiceNo ?? nextNo), address: String(r.Address ?? ''), saleType: String(r.SaleType ?? 'Inter City Sale'), previousBalance: Number(r.Previous ?? 0) }, `invoice-import-${String(r.InvoiceNo ?? nextNo)}-${i}-${String(r.Customer ?? r.Party ?? '')}-${product.id}`);
     });
+    } finally { importingRef.current = false; setImporting(false); }
   }
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
         <button onClick={openNew} className="rounded bg-green-700 px-5 py-2 font-semibold text-white">+ New Invoice</button>
         <button onClick={() => exportRows('kgs-invoices', groups.flatMap(([no, lines]) => lines.map(l => ({ InvoiceNo: no, Date: l.date, Customer: l.party, Address: l.address ?? '', SaleType: l.saleType ?? '', Product: db.products.find(p => p.id === l.productId)?.name ?? '', Qty: l.qty, Rate: l.rate, GrossAmount: l.qty * l.rate, Previous: l.previousBalance ?? 0, Paid: l.paid }))))} className="rounded border border-green-700 bg-white px-4 py-2 font-semibold text-green-800">Excel Export</button>
-        <label className="cursor-pointer rounded border border-green-700 bg-white px-4 py-2 font-semibold text-green-800">Excel Import<input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => e.target.files?.[0] && importExcel(e.target.files[0])} /></label>
+        <label className={`rounded border border-green-700 bg-white px-4 py-2 font-semibold text-green-800 ${importing ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}>{importing ? "Importing…" : "Excel Import"}<input type="file" accept=".xlsx,.xls,.csv" className="hidden" disabled={importing} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importExcel(f); }} /></label>
       </div>
       {showForm && (
         <section className="rounded border border-gray-200 bg-white p-4">

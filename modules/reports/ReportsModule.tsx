@@ -1,5 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
+import Link from "next/link";
+import type { CollectionName } from "@/lib/core/types";
 import { useData } from "@/lib/supabase/store";
 import { money, stockQty, receivableTotal, payableTotal } from "@/lib/core/calc";
 import { exportRows } from "@/lib/core/excel";
@@ -14,9 +16,10 @@ const PERIODS: { key: Period; label: string }[] = [
   { key: "custom", label: "Custom" },
 ];
 
+type ReportRow = { cells: (string | number)[]; editHref: string; collection: CollectionName; id: string };
 function SimpleTable({
-  title, head, rows, empty,
-}: { title: string; head: string[]; rows: (string | number)[][]; empty: string }) {
+  title, head, rows, empty, onDelete,
+}: { title: string; head: string[]; rows: ReportRow[]; empty: string; onDelete: (collection: CollectionName, id: string) => void }) {
   return (
     <section className="overflow-hidden rounded-xl border border-green-100 bg-white">
       <h3 className="border-b border-green-50 bg-[#f0f7f3] px-4 py-2.5 text-sm font-bold text-[#023f30]">{title}</h3>
@@ -25,14 +28,19 @@ function SimpleTable({
           <thead>
             <tr className="border-b border-green-50 text-xs text-gray-500">
               {head.map((h) => <th key={h} className="px-4 py-2 font-semibold">{h}</th>)}
+            <th className="no-print px-4 py-2 font-semibold">Actions</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={head.length} className="px-4 py-4 text-gray-400">{empty}</td></tr>
-            ) : rows.map((r, i) => (
-              <tr key={i} className="border-b border-gray-50 last:border-0">
-                {r.map((c, j) => <td key={j} className="px-4 py-2">{c}</td>)}
+              <tr><td colSpan={head.length + 1} className="px-4 py-4 text-gray-400">{empty}</td></tr>
+            ) : rows.map((r) => (
+              <tr key={r.id} className="border-b border-gray-50 last:border-0">
+                {r.cells.map((c, j) => <td key={j} className="px-4 py-2">{c}</td>)}
+                <td className="no-print whitespace-nowrap px-4 py-2">
+                  <Link href={r.editHref} className="mr-2 rounded border border-green-700 px-3 py-1 text-xs font-medium text-green-800 hover:bg-green-50">Edit</Link>
+                  <button type="button" onClick={() => { if (confirm("Delete this entry? Stock and balances will reverse.")) onDelete(r.collection, r.id); }} className="rounded border border-red-600 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50">Delete</button>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -43,7 +51,7 @@ function SimpleTable({
 }
 
 export function ReportsModule() {
-  const { db } = useData();
+  const { db, remove } = useData();
   const [period, setPeriod] = useState<Period>("month");
   const [from, setFrom] = useState(monthStartKey());
   const [to, setTo] = useState(todayKey());
@@ -162,29 +170,33 @@ export function ReportsModule() {
         title="Sales"
         head={["Date", "Party", "Item", "Qty", "Amount", "Received", "Balance"]}
         empty="No sales in this period."
-        rows={sales.map((r) => [r.date, r.party, productName(db, r.productId), r.qty,
-          money(saleAmount(r)), money(r.paid), money(saleBalanceLocal(r))])}
+        onDelete={remove}
+        rows={sales.map((r) => ({ id: r.id, collection: "sales" as const, editHref: `/sales?tab=sales&edit=${r.id}`, cells: [r.date, r.party, productName(db, r.productId), r.qty,
+          money(saleAmount(r)), money(r.paid), money(saleBalanceLocal(r))] }))}
       />
       <SimpleTable
         title="Purchases"
         head={["Date", "Vendor", "Item", "Qty", "Amount", "Paid", "Balance"]}
         empty="No purchases in this period."
-        rows={purchases.map((r) => [r.date, r.vendor, productName(db, r.productId), r.qty,
-          money(purchaseAmount(r)), money(r.paid), money(purchaseBalanceLocal(r))])}
+        onDelete={remove}
+        rows={purchases.map((r) => ({ id: r.id, collection: "purchases" as const, editHref: `/purchases?edit=${r.id}`, cells: [r.date, r.vendor, productName(db, r.productId), r.qty,
+          money(purchaseAmount(r)), money(r.paid), money(purchaseBalanceLocal(r))] }))}
       />
       <SimpleTable
         title="Receivable"
         head={["Date", "Party", "Amount", "Received", "Balance", "Due Date"]}
         empty="No receivable entries in this period."
-        rows={receivables.map((r) => [r.date, r.party, money(r.amount),
-          money(r.received), money(receivableBalanceOf(r)), r.dueDate || "-"])}
+        onDelete={remove}
+        rows={receivables.map((r) => ({ id: r.id, collection: "receivables" as const, editHref: `/receivable?edit=${r.id}`, cells: [r.date, r.party, money(r.amount),
+          money(r.received), money(receivableBalanceOf(r)), r.dueDate || "-"] }))}
       />
       <SimpleTable
         title="Payable"
         head={["Date", "Vendor", "Amount", "Paid", "Balance", "Due Date"]}
         empty="No payable entries in this period."
-        rows={payables.map((r) => [r.date, r.vendor, money(r.amount),
-          money(r.paid), money(payableBalanceOf(r)), r.dueDate || "-"])}
+        onDelete={remove}
+        rows={payables.map((r) => ({ id: r.id, collection: "payables" as const, editHref: `/payable?edit=${r.id}`, cells: [r.date, r.vendor, money(r.amount),
+          money(r.paid), money(payableBalanceOf(r)), r.dueDate || "-"] }))}
       />
     </div>
   );

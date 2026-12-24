@@ -25,6 +25,14 @@ function SettingsForm() {
     }
   };
 
+  const handleDeleteSettings = () => {
+    if (!window.confirm("Delete business settings? Name, owner and phone will reset to default.")) return;
+    const reset = { businessName: "Ehsan KGS Hardware", owner: "", phone: "0554808273" };
+    setForm(reset);
+    setSettings(reset);
+    setMessage("Settings deleted / reset to default.");
+  };
+
   const handleClear = () => {
     if (!window.confirm("Clear demo / all data? All products, sales, purchases, receivable, payable and employee entries will be removed. Business settings stay.")) return;
     clearAll();
@@ -63,11 +71,15 @@ function SettingsForm() {
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <button type="button" onClick={saveSettings} disabled={saving}
             className="rounded-lg bg-[#0b6e4f] px-5 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
-            {saving ? "Saving..." : "Save Settings"}
+            {saving ? "Saving..." : "Edit / Save Settings"}
           </button>
           {message && <span className="text-sm text-[#0b6e4f]">{message}</span>}
         </div>
         <div className="mt-5 flex flex-wrap gap-2 border-t border-green-50 pt-4">
+          <button type="button" onClick={handleDeleteSettings}
+            className="rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-600">
+            Delete Settings
+          </button>
           <button type="button" onClick={handleResetDemo}
             className="rounded-lg border border-[#0b6e4f] bg-white px-4 py-2 text-sm font-semibold text-[#0b6e4f]">
             Reset Demo Data

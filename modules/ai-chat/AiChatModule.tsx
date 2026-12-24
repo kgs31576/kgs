@@ -149,13 +149,16 @@ function answerQuestion(qRaw: string, db: DB): string {
   return "I could not match that to your data. Try asking about receivable, payable, sales today/week, stock or low stock, top party, top vendor, employee salary, or profit estimate. Type \"help\" for suggestions.";
 }
 
-type ChatMessage = { role: "user" | "assistant"; text: string };
+type ChatMessage = { id: number; role: "user" | "assistant"; text: string };
 
 export function AiChatModule() {
   const { db } = useData();
   const [messages, setMessages] = useState<ChatMessage[]>([
-    { role: "assistant", text: "Hello! Ask me about your receivable, payable, sales, stock, top party/vendor, salaries, or profit. Type \"help\" to see everything I can answer." },
+    { id: 0, role: "assistant", text: "Hello! Ask me about your receivable, payable, sales, stock, top party/vendor, salaries, or profit. Type \"help\" to see everything I can answer." },
   ]);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editText, setEditText] = useState("");
+  const nextId = useRef(1);
   const [input, setInput] = useState("");
   const boardRef = useRef<HTMLDivElement>(null);
 
@@ -166,8 +169,22 @@ export function AiChatModule() {
   const send = (textRaw?: string) => {
     const text = (textRaw ?? input).trim();
     if (!text) return;
-    setMessages((m) => [...m, { role: "user", text }, { role: "assistant", text: answerQuestion(text, db) }]);
+    setMessages((m) => [...m, { id: nextId.current++, role: "user", text }, { id: nextId.current++, role: "assistant", text: answerQuestion(text, db) }]);
     setInput("");
+  };
+
+  const deleteMessage = (id: number) => setMessages((m) => m.filter((x) => x.id !== id));
+  const saveEdit = (id: number) => {
+    const text = editText.trim();
+    if (!text) return;
+    setMessages((m) => {
+      const idx = m.findIndex((x) => x.id === id);
+      if (idx < 0) return m;
+      const next = m.map((x) => (x.id === id ? { ...x, text } : x));
+      if (next[idx].role === "user" && next[idx + 1]?.role === "assistant") next[idx + 1] = { ...next[idx + 1], text: answerQuestion(text, db) };
+      return next;
+    });
+    setEditingId(null);
   };
 
   return (
@@ -180,8 +197,8 @@ export function AiChatModule() {
       </div>
 
       <div ref={boardRef} className="h-[52vh] min-h-[320px] space-y-3 overflow-y-auto bg-[#f0f7f3] px-3 py-4 sm:px-4">
-        {messages.map((m, i) => (
-          <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+        {messages.map((m) => (
+          <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
             <div
               className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
                 m.role === "user"
@@ -189,7 +206,26 @@ export function AiChatModule() {
                   : "rounded-bl-sm border border-green-100 bg-white text-gray-800"
               }`}
             >
-              {m.text}
+              {editingId === m.id ? (
+                <span className="block">
+                  <input value={editText} onChange={(e) => setEditText(e.target.value)} aria-label="Edit message"
+                    className="w-full rounded border border-green-200 px-2 py-1 text-sm text-gray-900 outline-none" />
+                  <span className="mt-2 flex gap-2">
+                    <button type="button" onClick={() => saveEdit(m.id)} className="rounded bg-[#0b6e4f] px-3 py-1 text-xs font-semibold text-white">Save</button>
+                    <button type="button" onClick={() => setEditingId(null)} className="rounded border border-gray-300 px-3 py-1 text-xs font-semibold text-gray-700">Cancel</button>
+                  </span>
+                </span>
+              ) : (
+                <>
+                  {m.text}
+                  <span className="mt-2 flex gap-2">
+                    <button type="button" onClick={() => { setEditingId(m.id); setEditText(m.text); }}
+                      className={`rounded border px-2.5 py-0.5 text-xs font-semibold ${m.role === "user" ? "border-white/60 hover:bg-white/10" : "border-green-700 text-green-800 hover:bg-green-50"}`}>Edit</button>
+                    <button type="button" onClick={() => deleteMessage(m.id)}
+                      className={`rounded border px-2.5 py-0.5 text-xs font-semibold ${m.role === "user" ? "border-white/60 hover:bg-white/10" : "border-red-300 text-red-600 hover:bg-red-50"}`}>Delete</button>
+                  </span>
+                </>
+              )}
             </div>
           </div>
         ))}

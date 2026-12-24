@@ -16,7 +16,7 @@
  * never sends display-only keys back to the store.
  */
 
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useData } from '@/lib/supabase/store';
 import { exportRows, importFile } from '@/lib/core/excel';
 import type { CollectionName } from '@/lib/core/types';
@@ -152,6 +152,23 @@ export function CrudSection(props: CrudSectionProps) {
   // One clientKey per modal session: a retried save reuses it, so the store
   // can dedupe even if the first attempt actually landed.
   const clientKeyRef = useRef<string>('');
+
+  // Deep-link edit: Dashboard / Reports / Radar Edit buttons land here with
+  // ?edit=<id> and the exact entry opens in the edit modal.
+  const editHandledRef = useRef(false);
+  useEffect(() => {
+    if (editHandledRef.current || typeof window === 'undefined') return;
+    const editId = new URLSearchParams(window.location.search).get('edit');
+    if (!editId) { editHandledRef.current = true; return; }
+    const row = rows.find((r) => r.id === editId);
+    if (!row) return;
+    editHandledRef.current = true;
+    openEdit(row);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('edit');
+    window.history.replaceState(null, '', url.toString());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();

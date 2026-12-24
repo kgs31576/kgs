@@ -1,5 +1,6 @@
 "use client";
 import { useMemo } from "react";
+import Link from "next/link";
 import { useData } from "@/lib/supabase/store";
 import { stockQty, stockValue, receivableTotal, payableTotal, saleTotal, purchaseTotal, saleBalance, purchaseBalance, receivableBalance, payableBalance } from "@/lib/core/calc";
 import type { DB, Product } from "@/lib/core/types";
@@ -7,6 +8,8 @@ import { num, fmtMoney, isOverdue, byDateDesc } from "@/modules/shared/helpers";
 const useDb=()=>useData().db; const currentQty=(db:DB,p:Product)=>stockQty(db,p.id);
 export function DashboardModule() {
   const db = useDb();
+  const { remove, role } = useData();
+  const canPurchases = role !== "sales_operator";
 
   const stats = useMemo(() => {
     const salesTotal = db.sales.reduce((s, r) => s + saleTotal(r), 0);
@@ -56,9 +59,11 @@ export function DashboardModule() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 2xl:grid-cols-2">
         <RecentTable
           title="Recent Sales"
+          editHref={(id) => `/sales?tab=sales&edit=${id}`}
+          onDelete={(id) => { if (confirm("Delete this sale entry? Stock and balances will reverse.")) remove("sales", id); }}
           partyLabel="Party"
           rows={recentSales.map((r) => ({
             id: r.id, date: r.date, party: r.party, product: productName(r.productId),
@@ -67,6 +72,8 @@ export function DashboardModule() {
         />
         <RecentTable
           title="Recent Purchases"
+          editHref={canPurchases ? (id) => `/purchases?edit=${id}` : undefined}
+          onDelete={canPurchases ? (id) => { if (confirm("Delete this purchase entry? Stock and balances will reverse.")) remove("purchases", id); } : undefined}
           partyLabel="Vendor"
           rows={recentPurchases.map((r) => ({
             id: r.id, date: r.date, party: r.vendor, product: productName(r.productId),
@@ -82,9 +89,13 @@ function RecentTable({
   title,
   partyLabel,
   rows,
+  editHref,
+  onDelete,
 }: {
   title: string;
   partyLabel: string;
+  editHref?: (id: string) => string;
+  onDelete?: (id: string) => void;
   rows: Array<{ id: string; date: unknown; party: unknown; product: string; qty: unknown; total: number; balance: number }>;
 }) {
   return (
@@ -94,7 +105,7 @@ function RecentTable({
         <table className="min-w-full border-collapse text-sm">
           <thead>
             <tr className="bg-green-700 text-left text-white">
-              {['Date', partyLabel, 'Product', 'Qty', 'Total', 'Balance'].map((h) => (
+              {['Date', partyLabel, 'Product', 'Qty', 'Total', 'Balance', 'Actions'].map((h) => (
                 <th key={h} className="whitespace-nowrap px-3 py-2 font-medium">{h}</th>
               ))}
             </tr>
@@ -108,11 +119,15 @@ function RecentTable({
                 <td className="whitespace-nowrap px-3 py-2">{num(r.qty)}</td>
                 <td className="whitespace-nowrap px-3 py-2">{fmtMoney(r.total)}</td>
                 <td className="whitespace-nowrap px-3 py-2">{fmtMoney(r.balance)}</td>
+                <td className="whitespace-nowrap px-3 py-2">
+                  {editHref ? <Link href={editHref(r.id)} className="mr-2 rounded border border-green-700 px-3 py-1 text-xs font-medium text-green-800 hover:bg-green-50">Edit</Link> : null}
+                  {onDelete ? <button type="button" onClick={() => onDelete(r.id)} className="rounded border border-red-600 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50">Delete</button> : null}
+                </td>
               </tr>
             ))}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-3 py-8 text-center text-gray-500">No entries yet.</td>
+                <td colSpan={7} className="px-3 py-8 text-center text-gray-500">No entries yet.</td>
               </tr>
             ) : null}
           </tbody>
