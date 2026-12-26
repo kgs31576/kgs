@@ -167,67 +167,6 @@ create table if not exists public.employees (
   updated_at timestamptz not null default now()
 );
 
--- ============ Party ledgers (customers / vendors) ============
--- One row per customer/vendor. Sales, purchases, receivables and payables
--- join the ledger by party name; manual debit/credit entries join by id.
-create table if not exists public.parties (
-  id uuid primary key default gen_random_uuid(),
-  name text not null default '',
-  party_type text not null default 'customer'
-    check (party_type in ('customer','vendor','both')),
-  phone text not null default '',
-  address text not null default '',
-  opening_balance numeric not null default 0 check (opening_balance >= 0),
-  opening_type text not null default 'debit'
-    check (opening_type in ('debit','credit')),
-  opening_date date,
-  note text not null default '',
-  client_key text unique,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-grant select, insert, update, delete on public.parties to authenticated;
-grant all on public.parties to service_role;
-create unique index if not exists parties_name_unique_idx
-  on public.parties (lower(btrim(name))) where btrim(name) <> '';
-
-create table if not exists public.ledger_entries (
-  id uuid primary key default gen_random_uuid(),
-  party_id uuid not null references public.parties(id) on delete cascade,
-  entry_date date,
-  description text not null default '',
-  debit numeric not null default 0 check (debit >= 0),
-  credit numeric not null default 0 check (credit >= 0),
-  note text not null default '',
-  client_key text unique,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  check (debit > 0 or credit > 0)
-);
-grant select, insert, update, delete on public.ledger_entries to authenticated;
-grant all on public.ledger_entries to service_role;
-create index if not exists ledger_entries_party_idx on public.ledger_entries(party_id, entry_date);
-
--- Backfill parties from names already used in sales/purchases/receivables/
--- payables, so every existing customer/vendor gets a ledger immediately.
-insert into public.parties (name, party_type, address, opening_type, client_key)
-select
-  max(name),
-  case when bool_or(is_customer) and bool_or(is_vendor) then 'both'
-       when bool_or(is_vendor) then 'vendor' else 'customer' end,
-  coalesce(max(address), ''),
-  case when bool_or(is_vendor) and not bool_or(is_customer) then 'credit' else 'debit' end,
-  'parties:auto:' || lower(btrim(max(name)))
-from (
-  select party as name, true as is_customer, false as is_vendor, address from public.sales
-  union all select party, true, false, '' from public.receivables
-  union all select vendor, false, true, '' from public.purchases
-  union all select vendor, false, true, '' from public.payables
-) names
-where btrim(name) <> ''
-group by lower(btrim(name))
-on conflict do nothing;
-
 create table if not exists public.business_settings (
   id int primary key check (id = 1),
   business_name text not null default 'Ehsan KGS Hardware',
@@ -246,14 +185,12 @@ create index if not exists receivables_due_idx on public.receivables(due_date);
 create index if not exists payables_due_idx on public.payables(due_date);
 
 grant select, insert, update, delete on
-  public.products, public.parties, public.ledger_entries, public.sales,
-  public.purchases, public.receivables, public.payables, public.employees,
-  public.business_settings
+  public.products, public.sales, public.purchases, public.receivables,
+  public.payables, public.employees, public.business_settings
   to authenticated;
 grant all on
-  public.products, public.parties, public.ledger_entries, public.sales,
-  public.purchases, public.receivables, public.payables, public.employees,
-  public.business_settings
+  public.products, public.sales, public.purchases, public.receivables,
+  public.payables, public.employees, public.business_settings
   to service_role;
 
 -- ============ Row Level Security ============
@@ -267,8 +204,6 @@ alter table public.purchases enable row level security;
 alter table public.receivables enable row level security;
 alter table public.payables enable row level security;
 alter table public.employees enable row level security;
-alter table public.parties enable row level security;
-alter table public.ledger_entries enable row level security;
 alter table public.business_settings enable row level security;
 
 drop policy if exists profiles_select on public.profiles;
@@ -282,7 +217,7 @@ create policy profiles_admin_write on public.profiles for all to authenticated
 do $$
 declare t text;
 begin
-  foreach t in array array['products','parties','ledger_entries','sales','purchases','receivables','payables','employees']
+  foreach t in array array['products','sales','purchases','receivables','payables','employees']
   loop
     execute format('drop policy if exists %I_all on public.%I', t, t);
     execute format(
@@ -304,14 +239,12 @@ create policy settings_write on public.business_settings for all to authenticate
 -- this whole updated file fixes it: these grants are what was missing.
 grant usage on schema public to anon, authenticated, service_role;
 grant select, insert, update, delete on
-  public.profiles, public.products, public.parties, public.ledger_entries,
-  public.sales, public.purchases, public.receivables, public.payables,
-  public.employees, public.business_settings
+  public.profiles, public.products, public.sales, public.purchases,
+  public.receivables, public.payables, public.employees, public.business_settings
   to authenticated;
 grant all on
-  public.profiles, public.products, public.parties, public.ledger_entries,
-  public.sales, public.purchases, public.receivables, public.payables,
-  public.employees, public.business_settings
+  public.profiles, public.products, public.sales, public.purchases,
+  public.receivables, public.payables, public.employees, public.business_settings
   to service_role;
 grant execute on function public.current_role() to authenticated, service_role;
 grant execute on function public.is_active_user() to authenticated, service_role;

@@ -9,7 +9,6 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Purchases", href: "/purchases", roles: NO_SALES },
   { label: "Receivable", href: "/receivable", roles: ALL },
   { label: "Payable", href: "/payable", roles: NO_SALES },
-  { label: "Party Ledgers", href: "/ledgers", roles: ALL },
   { label: "Employees", href: "/employees", roles: ADMIN_MANAGER },
   { label: "Stock", href: "/stock", roles: ALL },
   { label: "Reports", href: "/reports", roles: NO_SALES },

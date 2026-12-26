@@ -49,8 +49,6 @@ export interface UserProfile {
 export interface DataContextValue {
   db: DB;
   ready: boolean;
-  /** False until the party-ledger SQL has been run in Supabase. */
-  ledgerReady: boolean;
   configured: boolean;
   authReady: boolean;
   userEmail: string | null;
@@ -82,16 +80,8 @@ export function newId(): string {
 const asUuid = (id?: string) => (id && UUID_RE.test(id) ? id : newId());
 
 const COLLECTIONS: CollectionName[] = [
-  "products", "parties", "sales", "purchases", "receivables", "payables", "employees", "ledgerEntries",
+  "products", "sales", "purchases", "receivables", "payables", "employees",
 ];
-/** Collections whose tables arrive with the party-ledger SQL update. The
- * rest of the system must keep working before that SQL is run. */
-const OPTIONAL_COLLECTIONS = new Set<CollectionName>(["parties", "ledgerEntries"]);
-const TABLE_MAP: Record<CollectionName, string> = {
-  products: "products", parties: "parties", sales: "sales", purchases: "purchases",
-  receivables: "receivables", payables: "payables", employees: "employees",
-  ledgerEntries: "ledger_entries",
-};
 
 /** App field -> database column, per collection. */
 const FIELD_MAP: Record<CollectionName, Record<string, string>> = {
@@ -101,11 +91,9 @@ const FIELD_MAP: Record<CollectionName, Record<string, string>> = {
   receivables: { date: "entry_date", party: "party", amount: "amount", received: "received", dueDate: "due_date", chequeDate: "cheque_date", note: "note" },
   payables: { date: "entry_date", vendor: "vendor", amount: "amount", paid: "paid", dueDate: "due_date", chequeDate: "cheque_date", note: "note" },
   employees: { name: "name", role: "role", phone: "phone", salary: "salary", advance: "advance", joinDate: "join_date" },
-  parties: { name: "name", type: "party_type", phone: "phone", address: "address", openingBalance: "opening_balance", openingType: "opening_type", openingDate: "opening_date", note: "note" },
-  ledgerEntries: { partyId: "party_id", date: "entry_date", description: "description", debit: "debit", credit: "credit", note: "note" },
 };
-const DATE_FIELDS = new Set(["date", "dueDate", "chequeDate", "joinDate", "openingDate"]);
-const NUMBER_FIELDS = new Set(["openingQty", "minQty", "buyPrice", "sellPrice", "qty", "rate", "paid", "previousBalance", "amount", "received", "salary", "advance", "openingBalance", "debit", "credit"]);
+const DATE_FIELDS = new Set(["date", "dueDate", "chequeDate", "joinDate"]);
+const NUMBER_FIELDS = new Set(["openingQty", "minQty", "buyPrice", "sellPrice", "qty", "rate", "paid", "previousBalance", "amount", "received", "salary", "advance"]);
 
 function toRow(coll: CollectionName, item: Record<string, unknown>): Record<string, unknown> {
   const row: Record<string, unknown> = {};
@@ -113,7 +101,7 @@ function toRow(coll: CollectionName, item: Record<string, unknown>): Record<stri
     if (!(field in item)) continue;
     const v = item[field];
     if (DATE_FIELDS.has(field)) row[col] = v ? String(v).slice(0, 10) : null;
-    else if (field === "productId" || field === "partyId") row[col] = v && UUID_RE.test(String(v)) ? v : null;
+    else if (field === "productId") row[col] = v && UUID_RE.test(String(v)) ? v : null;
     else if (NUMBER_FIELDS.has(field)) row[col] = Number(v) || 0;
     else row[col] = v ?? "";
   }
@@ -133,7 +121,7 @@ function fromRow(coll: CollectionName, row: Record<string, unknown>): Record<str
 
 function emptyDB(settings?: Settings): DB {
   return {
-    products: [], parties: [], sales: [], purchases: [], receivables: [], payables: [], employees: [], ledgerEntries: [],
+    products: [], sales: [], purchases: [], receivables: [], payables: [], employees: [],
     settings: settings ?? { businessName: "Ehsan KGS Hardware", owner: "", phone: "0554808273", address: "Gujranwala" },
   };
 }
@@ -181,15 +169,6 @@ export function demoDB(): DB {
     payables: [
       { id: id(7), date: dateOffset(-6), vendor: "Gujranwala Tools Co.", amount: 25000, paid: 0, dueDate: dateOffset(4), chequeDate: "", note: "" },
     ],
-    parties: [
-      { id: id(11), name: "Ahmed Traders", type: "customer", phone: "", address: "Gujranwala", openingBalance: 0, openingType: "debit", openingDate: "", note: "" },
-      { id: id(12), name: "City Construction", type: "customer", phone: "", address: "Sialkot Road, Gujranwala", openingBalance: 0, openingType: "debit", openingDate: "", note: "" },
-      { id: id(13), name: "Lahore Hardware Wholesale", type: "vendor", phone: "", address: "", openingBalance: 0, openingType: "credit", openingDate: "", note: "" },
-      { id: id(14), name: "Gujranwala Tools Co.", type: "vendor", phone: "", address: "", openingBalance: 0, openingType: "credit", openingDate: "", note: "" },
-    ],
-    ledgerEntries: [
-      { id: id(15), partyId: id(11), date: dateOffset(-1), description: "Cash received", debit: 0, credit: 2000, note: "" },
-    ],
     employees: [
       { id: id(8), name: "Ali Hassan", role: "Manager", phone: "0301 1111111", salary: 80000, advance: 10000, joinDate: dateOffset(-365) },
       { id: id(9), name: "Usman Tariq", role: "Salesman", phone: "0302 2222222", salary: 55000, advance: 0, joinDate: dateOffset(-180) },
@@ -200,9 +179,6 @@ export function demoDB(): DB {
 export function DataProvider({ children }: { children: ReactNode }) {
   const [db, setDb] = useState<DB>(() => emptyDB());
   const [ready, setReady] = useState(false);
-  const [ledgerReady, setLedgerReady] = useState(false);
-  const ledgerReadyRef = useRef(false);
-  const dbRef = useRef<DB>(emptyDB());
   const [authReady, setAuthReady] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
@@ -214,30 +190,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const loadAll = useCallback(async () => {
     if (!supabase) return;
     const next = emptyDB();
-    let ledgerOk = true;
     for (const coll of COLLECTIONS) {
-      const { data, error: e } = await supabase.from(TABLE_MAP[coll]).select("*").order("created_at");
-      if (e) {
-        // Party-ledger tables may not exist yet (SQL not run). Keep every
-        // other module working; ledgers still build from party names.
-        if (OPTIONAL_COLLECTIONS.has(coll)) { ledgerOk = false; continue; }
-        setError(`Load failed (${coll}): ${e.message}. Did you run supabase-setup.sql?`); return;
-      }
+      const { data, error: e } = await supabase.from(coll).select("*").order("created_at");
+      if (e) { setError(`Load failed (${coll}): ${e.message}. Did you run supabase-setup.sql?`); return; }
       (next[coll] as unknown[]) = (data ?? []).map((r) => fromRow(coll, r as Record<string, unknown>));
     }
-    ledgerReadyRef.current = ledgerOk;
-    setLedgerReady(ledgerOk);
     const { data: s } = await supabase.from("business_settings").select("*").eq("id", 1).maybeSingle();
     if (s) next.settings = {
       businessName: s.business_name || "Ehsan KGS Hardware",
       owner: s.owner || "", phone: s.phone || "", address: s.address || "",
     };
-    dbRef.current = next;
     setDb(next);
     setReady(true);
   }, []);
-
-  useEffect(() => { dbRef.current = db; }, [db]);
 
   const loadProfiles = useCallback(async () => {
     if (!supabase) return;
@@ -343,103 +308,57 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => { await supabase?.auth.signOut(); }, []);
 
-  const updateRef = useRef<DataContextValue["update"]>(() => {});
-  // Customer/vendor add by name: saving a sale, purchase, receivable or
-  // payable with a new party name creates that party automatically, so the
-  // Party Ledgers module always has the customer/vendor on record.
-  const ensureParty = useCallback((name: unknown, side: "customer" | "vendor", address?: unknown) => {
-    const clean = String(name ?? "").trim().replace(/\s+/g, " ");
-    if (!clean || !ledgerReadyRef.current) return;
-    const key = clean.toLowerCase();
-    const existing = dbRef.current.parties.find((p) => p.name.trim().toLowerCase() === key);
-    if (existing) {
-      if (existing.type !== "both" && existing.type !== side) {
-        updateRef.current("parties", existing.id, { type: "both" });
-      }
-      return;
-    }
-    const seenKey = `party-auto:${key}`;
-    if (seenKeys.current.has(seenKey)) return;
-    seenKeys.current.add(seenKey);
-    const record = {
-      id: newId(), name: clean, type: side, phone: "",
-      address: String(address ?? ""), openingBalance: 0,
-      openingType: side === "vendor" ? "credit" : "debit", openingDate: "", note: "",
-    } as CollectionItem<"parties">;
-    setDb((prev) => prev.parties.some((p) => p.name.trim().toLowerCase() === key)
-      ? prev : { ...prev, parties: [...prev.parties, record] });
-    if (supabase) {
-      supabase.from("parties").insert({
-        ...toRow("parties", record as unknown as Record<string, unknown>),
-        id: record.id, client_key: `parties:auto:${key}`,
-      }).then(({ error: e }) => {
-        // Duplicate name/client_key means another save already added it.
-        if (e && e.code !== "23505") void loadAll();
-      });
-    }
-  }, [loadAll]);
-
-  const ensurePartyFromRecord = useCallback((coll: CollectionName, item: Record<string, unknown>) => {
-    if (coll === "sales") ensureParty(item.party, "customer", item.address);
-    else if (coll === "receivables") ensureParty(item.party, "customer");
-    else if (coll === "purchases" || coll === "payables") ensureParty(item.vendor, "vendor");
-  }, [ensureParty]);
-
   const add = useCallback<DataContextValue["add"]>((coll, item, clientKey) => {
     const key = clientKey ? `${coll}:${clientKey}` : `${coll}:${newId()}`;
     if (seenKeys.current.has(key)) return null;
     seenKeys.current.add(key);
     const id = asUuid(item.id);
     const record = { ...item, id } as CollectionItem<typeof coll>;
-    ensurePartyFromRecord(coll, item as Record<string, unknown>);
     setDb((prev) => ({ ...prev, [coll]: [...prev[coll], record] }));
     if (supabase) {
       const row = { ...toRow(coll, item as Record<string, unknown>), id, client_key: key };
-      supabase.from(TABLE_MAP[coll]).insert(row).then(({ error: e }) => {
+      supabase.from(coll).insert(row).then(({ error: e }) => {
         // 23505 = duplicate client_key: already saved, not an error.
         if (e && e.code !== "23505") fail("Save", e.message);
       });
     }
     return id;
-  }, [fail, ensurePartyFromRecord]);
+  }, [fail]);
 
   const update = useCallback<DataContextValue["update"]>((coll, id, item) => {
-    ensurePartyFromRecord(coll, item as Record<string, unknown>);
     setDb((prev) => ({
       ...prev,
       [coll]: prev[coll].map((row) => (row.id === id ? { ...row, ...item, id } : row)),
     }));
     if (supabase) {
-      supabase.from(TABLE_MAP[coll]).update({ ...toRow(coll, item as Record<string, unknown>), updated_at: new Date().toISOString() })
+      supabase.from(coll).update({ ...toRow(coll, item as Record<string, unknown>), updated_at: new Date().toISOString() })
         .eq("id", id).then(({ error: e }) => { if (e) fail("Update", e.message); });
     }
-  }, [fail, ensurePartyFromRecord]);
-  updateRef.current = update;
+  }, [fail]);
 
   const remove = useCallback<DataContextValue["remove"]>((coll, id) => {
     setDb((prev) => ({ ...prev, [coll]: prev[coll].filter((row) => row.id !== id) }));
     if (supabase) {
-      supabase.from(TABLE_MAP[coll]).delete().eq("id", id).then(({ error: e }) => { if (e) fail("Delete", e.message); });
+      supabase.from(coll).delete().eq("id", id).then(({ error: e }) => { if (e) fail("Delete", e.message); });
     }
   }, [fail]);
 
   const replace = useCallback<DataContextValue["replace"]>((coll, rows) => {
-    rows.forEach((row) => ensurePartyFromRecord(coll, row as Record<string, unknown>));
     const records = rows.map((row) => ({ ...row, id: asUuid(row.id) }));
     setDb((prev) => ({ ...prev, [coll]: records }));
     if (supabase) {
       (async () => {
-        const del = await supabase.from(TABLE_MAP[coll]).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        const del = await supabase.from(coll).delete().neq("id", "00000000-0000-0000-0000-000000000000");
         if (del.error) return fail("Import", del.error.message);
         if (records.length) {
-          const ins = await supabase.from(TABLE_MAP[coll]).insert(
+          const ins = await supabase.from(coll).insert(
             records.map((r) => ({ ...toRow(coll, r as Record<string, unknown>), id: r.id, client_key: `${coll}:import:${r.id}` })),
           );
           if (ins.error) fail("Import", ins.error.message);
         }
       })();
     }
-  }, [fail, ensurePartyFromRecord]);
+  }, [fail]);
 
   const setSettings = useCallback<DataContextValue["setSettings"]>((settings) => {
     setDb((prev) => ({ ...prev, settings: { ...prev.settings, ...settings } }));
@@ -458,8 +377,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setDb((prev) => emptyDB(prev.settings));
     if (supabase) {
       (async () => {
-        for (const coll of [...COLLECTIONS].reverse().filter((c) => ledgerReadyRef.current || !OPTIONAL_COLLECTIONS.has(c))) {
-          const { error: e } = await supabase.from(TABLE_MAP[coll]).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        for (const coll of [...COLLECTIONS].reverse()) {
+          const { error: e } = await supabase.from(coll).delete().neq("id", "00000000-0000-0000-0000-000000000000");
           if (e) return fail("Clear data", e.message);
         }
       })();
@@ -472,14 +391,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setDb(demo);
     if (supabase) {
       (async () => {
-        for (const coll of [...COLLECTIONS].reverse().filter((c) => ledgerReadyRef.current || !OPTIONAL_COLLECTIONS.has(c))) {
-          await supabase.from(TABLE_MAP[coll]).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        for (const coll of [...COLLECTIONS].reverse()) {
+          await supabase.from(coll).delete().neq("id", "00000000-0000-0000-0000-000000000000");
         }
-        for (const coll of COLLECTIONS.filter((c) => ledgerReadyRef.current || !OPTIONAL_COLLECTIONS.has(c))) {
+        for (const coll of COLLECTIONS) {
           const rows = (demo[coll] as unknown as Record<string, unknown>[]).map((r) => ({
             ...toRow(coll, r), id: r.id, client_key: `${coll}:demo:${r.id}`,
           }));
-          const { error: e } = await supabase.from(TABLE_MAP[coll]).insert(rows);
+          const { error: e } = await supabase.from(coll).insert(rows);
           if (e) return fail("Demo data", e.message);
         }
       })();
@@ -487,10 +406,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [fail]);
 
   const value = useMemo<DataContextValue>(() => ({
-    db, ready, ledgerReady, configured: supabaseConfigured, authReady, userEmail, role, error,
+    db, ready, configured: supabaseConfigured, authReady, userEmail, role, error,
     signIn, signOut, userId, profiles, createUser, updateProfile, deleteProfile, sendPasswordReset,
     add, update, remove, replace, setSettings, resetDemo, clearAll,
-  }), [db, ready, ledgerReady, authReady, userEmail, role, error, signIn, signOut, userId, profiles, createUser, updateProfile, deleteProfile, sendPasswordReset, add, update, remove, replace, setSettings, resetDemo, clearAll]);
+  }), [db, ready, authReady, userEmail, role, error, signIn, signOut, userId, profiles, createUser, updateProfile, deleteProfile, sendPasswordReset, add, update, remove, replace, setSettings, resetDemo, clearAll]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

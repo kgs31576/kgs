@@ -519,24 +519,6 @@ export function CrudSection(props: CrudSectionProps) {
                         );
                       })}
                     </select>
-                  ) : f.options ? (
-                    <>
-                      <input
-                        className={inputCls}
-                        type="text"
-                        list={`${title}-${f.key}-options`}
-                        value={values[f.key] ?? ''}
-                        onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                        placeholder={`Select or type new ${f.label.toLowerCase()}`}
-                      />
-                      <datalist id={`${title}-${f.key}-options`}>
-                        {f.options.map((opt) => {
-                          const value = typeof opt === 'string' ? opt : opt.value;
-                          const label = typeof opt === 'string' ? opt : opt.label;
-                          return <option key={value} value={value}>{label}</option>;
-                        })}
-                      </datalist>
-                    </>
                   ) : f.type === 'textarea' ? (
                     <textarea
                       className={inputCls}

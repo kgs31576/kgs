@@ -6,10 +6,6 @@ import { moneyFormat, payableBalanceOf } from "@/modules/shared/helpers";
 import { SummaryCard } from "@/modules/shared/SummaryCard";
 export function PayableModule() {
   const { db } = useData();
-  const partyOptions = [...new Set([
-    ...db.parties.filter((p) => p.type === "both" || p.type === "vendor").map((p) => p.name),
-    ...db.purchases.map((r) => r.vendor),
-  ].filter(Boolean))].sort().map((name) => ({ value: name, label: name }));
   const rows: CrudRow[] = db.payables.map((r) => ({ ...r, _balance: payableBalanceOf(r) }));
 
   return (
@@ -26,7 +22,7 @@ export function PayableModule() {
         exportName="payable"
         fields={[
           { key: "date", label: "Date", type: "date", required: true },
-          { key: "vendor", label: "Vendor / Supplier", type: "text", required: true, options: partyOptions },
+          { key: "vendor", label: "Vendor / Supplier", type: "text", required: true },
           { key: "amount", label: "Amount", type: "number", required: true },
           { key: "paid", label: "Paid", type: "number" },
           { key: "dueDate", label: "Due Date", type: "date" },

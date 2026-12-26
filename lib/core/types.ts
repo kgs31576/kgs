@@ -87,31 +87,6 @@ export interface Employee {
   joinDate: string;
 }
 
-export type PartyType = "customer" | "vendor" | "both";
-
-export interface Party {
-  id: string;
-  name: string;
-  type: PartyType;
-  phone: string;
-  address: string;
-  /** Opening amount, always stored positive; openingType gives its side. */
-  openingBalance: number;
-  openingType: "debit" | "credit";
-  openingDate: string;
-  note: string;
-}
-
-export interface LedgerEntry {
-  id: string;
-  partyId: string;
-  date: string;
-  description: string;
-  debit: number;
-  credit: number;
-  note: string;
-}
-
 export interface Settings {
   businessName: string;
   owner: string;
@@ -126,8 +101,6 @@ export interface DB {
   receivables: Receivable[];
   payables: Payable[];
   employees: Employee[];
-  parties: Party[];
-  ledgerEntries: LedgerEntry[];
   settings: Settings;
 }
 
@@ -138,9 +111,7 @@ export type CollectionName =
   | "purchases"
   | "receivables"
   | "payables"
-  | "employees"
-  | "parties"
-  | "ledgerEntries";
+  | "employees";
 
 /** The record type stored in a given collection. */
 export type CollectionItem<C extends CollectionName> = DB[C][number];

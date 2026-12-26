@@ -6,10 +6,6 @@ import { moneyFormat, receivableBalanceOf } from "@/modules/shared/helpers";
 import { SummaryCard } from "@/modules/shared/SummaryCard";
 export function ReceivableModule() {
   const { db } = useData();
-  const partyOptions = [...new Set([
-    ...db.parties.filter((p) => p.type === "both" || p.type === "customer").map((p) => p.name),
-    ...db.sales.map((r) => r.party),
-  ].filter(Boolean))].sort().map((name) => ({ value: name, label: name }));
   const rows: CrudRow[] = db.receivables.map((r) => ({ ...r, _balance: receivableBalanceOf(r) }));
 
   return (
@@ -26,7 +22,7 @@ export function ReceivableModule() {
         exportName="receivable"
         fields={[
           { key: "date", label: "Date", type: "date", required: true },
-          { key: "party", label: "Party / Customer", type: "text", required: true, options: partyOptions },
+          { key: "party", label: "Party / Customer", type: "text", required: true },
           { key: "amount", label: "Amount", type: "number", required: true },
           { key: "received", label: "Received", type: "number" },
           { key: "dueDate", label: "Due Date", type: "date" },
