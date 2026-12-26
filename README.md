@@ -51,13 +51,13 @@ Edit + Delete is available on every entry for every role. Only Admin sees
 Settings → Users & Roles.
 
 ## Modules
-Dashboard (`/`), Sales (`/sales`, invoices with print in the client's sample layout), Purchases (`/purchases`), Receivable (`/receivable`), Payable (`/payable`), Employees (`/employees`), Stock (`/stock`), Reports (`/reports`), Radar (`/radar`), AI Chat (`/ai-chat`), Settings (`/settings`), Users (`/users`, Admin only).
+Dashboard (`/`), Sales (`/sales`, invoices with print in the client's sample layout), Purchases (`/purchases`), Receivable (`/receivable`), Payable (`/payable`), Party Ledgers (`/ledgers`, customer/vendor ledger with debit/credit running balance; add customer/vendor by name, opening balance, manual ledger entries), Employees (`/employees`), Stock (`/stock`), Reports (`/reports`), Radar (`/radar`), AI Chat (`/ai-chat`), Settings (`/settings`), Users (`/users`, Admin only).
 
 Every list has Edit + Delete and Excel Import/Export. Save buttons disable while saving; inserts carry a unique client_key in the database, so double clicks cannot create duplicates. All data lives in Supabase Postgres with Row Level Security — nothing in localStorage.
 
 ## Project structure
 
 - `app/` — one route folder per module (`app/sales`, `app/purchases`, …); each `page.tsx` only renders its module.
-- `modules/` — one folder per feature (`dashboard`, `sales`, `purchases`, `receivable`, `payable`, `employees`, `stock`, `reports`, `radar`, `ai-chat`, `settings`, `users`); shared helpers in `modules/shared`.
+- `modules/` — one folder per feature (`dashboard`, `sales`, `purchases`, `receivable`, `payable`, `ledgers`, `employees`, `stock`, `reports`, `radar`, `ai-chat`, `settings`, `users`); shared helpers in `modules/shared`.
 - `components/layout` — app shell/navigation; `components/auth` — login/setup screens; `components/ui` — shared CRUD table (Edit/Delete/import/export).
 - `lib/core` — types, calculations, Excel; `lib/supabase` — Supabase client + data store; `lib/navigation.ts` — module routes and role access.

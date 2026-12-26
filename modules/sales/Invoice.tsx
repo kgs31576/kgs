@@ -70,7 +70,7 @@ export function InvoicePrint({ lines, onClose }: { lines: Sale[]; onClose: () =>
 }
 
 export function Invoices() {
-  const { db, add, remove } = useData();
+  const { db, add, remove, ledgerReady } = useData();
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [printLines, setPrintLines] = useState<Sale[] | null>(null);
@@ -88,9 +88,33 @@ export function Invoices() {
     db.sales.forEach(s => { const k = s.invoiceNo || s.id; m.set(k, [...(m.get(k) ?? []), s]); });
     return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }));
   }, [db.sales]);
-  const autoPrevious = (party: string, excludeInvoice?: string) =>
-    db.sales.filter(s => s.party.toLowerCase() === party.toLowerCase() && s.invoiceNo !== excludeInvoice).reduce((sum, s) => sum + saleBalance(s), 0) +
-    db.receivables.filter(r => r.party.toLowerCase() === party.toLowerCase()).reduce((sum, r) => sum + receivableBalance(r), 0);
+  const autoPrevious = (party: string, excludeInvoice?: string) => {
+    const stored = db.parties.find(p => p.name.trim().toLowerCase() === party.trim().toLowerCase());
+    const opening = stored ? (stored.openingType === 'debit' ? stored.openingBalance : -stored.openingBalance) : 0;
+    const manual = stored ? db.ledgerEntries.filter(e => e.partyId === stored.id).reduce((sum, e) => sum + e.debit - e.credit, 0) : 0;
+    return opening + manual +
+      db.sales.filter(s => s.party.toLowerCase() === party.toLowerCase() && s.invoiceNo !== excludeInvoice).reduce((sum, s) => sum + saleBalance(s), 0) +
+      db.receivables.filter(r => r.party.toLowerCase() === party.toLowerCase()).reduce((sum, r) => sum + receivableBalance(r), 0);
+  };
+  const customerNames = [...new Set([
+    ...db.parties.filter(p => p.type === 'customer' || p.type === 'both').map(p => p.name),
+    ...db.sales.map(s => s.party),
+  ].filter(Boolean))].sort();
+  const [customerMsg, setCustomerMsg] = useState('');
+  const addingCustomerRef = useRef(false);
+  function addCustomer() {
+    if (addingCustomerRef.current) return;
+    const name = form.party.trim().replace(/\s+/g, ' ');
+    if (!name) { setCustomerMsg('Pehle customer name likho, phir Add Customer dabao.'); return; }
+    if (db.parties.some(p => p.name.trim().toLowerCase() === name.toLowerCase())) {
+      setCustomerMsg(`${name} pehle se customer hai, ledger mein mojood hai.`); return;
+    }
+    if (!ledgerReady) { setCustomerMsg('Customer save karne ke liye pehle updated SQL Supabase mein chalao. Invoice phir bhi ban jayegi.'); return; }
+    addingCustomerRef.current = true;
+    add('parties', { name, type: 'customer', phone: '', address: form.address, openingBalance: 0, openingType: 'debit', openingDate: '', note: '' }, `party-quick:${name.toLowerCase()}`);
+    setCustomerMsg(`${name} customer add ho gaya — Party Ledgers mein is ka ledger ban gaya hai.`);
+    setTimeout(() => { addingCustomerRef.current = false; }, 300);
+  }
   const total = form.lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
   const previous = form.previous === '' ? autoPrevious(form.party, editing ?? undefined) : Number(form.previous) || 0;
 
@@ -139,7 +163,14 @@ export function Invoices() {
         <section className="rounded border border-gray-200 bg-white p-4">
           <h2 className="mb-3 text-lg font-bold text-green-900">{editing ? `Edit Invoice ${editing}` : 'New Invoice'}</h2>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div><label className={labelCls}>Customer Name *</label><input className={inputCls} value={form.party} onChange={e => setForm({ ...form, party: e.target.value })} /></div>
+            <div><label className={labelCls}>Customer Name *</label>
+              <div className="flex gap-2">
+                <input className={inputCls} list="kgs-customers" placeholder="Select or type new customer" value={form.party} onChange={e => setForm({ ...form, party: e.target.value })} />
+                <datalist id="kgs-customers">{customerNames.map(n => <option key={n} value={n} />)}</datalist>
+                <button type="button" onClick={addCustomer} className="shrink-0 rounded border border-green-700 bg-white px-3 py-2 text-sm font-semibold text-green-800 hover:bg-green-50">+ Add Customer</button>
+              </div>
+              {customerMsg && <p className="mt-1 text-xs font-medium text-green-800">{customerMsg}</p>}
+            </div>
             <div><label className={labelCls}>Address</label><input className={inputCls} value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} /></div>
             <div><label className={labelCls}>Invoice No</label><input className={inputCls} value={form.invoiceNo} onChange={e => setForm({ ...form, invoiceNo: e.target.value })} /></div>
             <div><label className={labelCls}>Date</label><input type="date" className={inputCls} value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} /></div>
