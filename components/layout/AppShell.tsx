@@ -10,7 +10,7 @@ import { SetupScreen } from "@/components/auth/SetupScreen";
 export function AppShell({ children }: { children: ReactNode }) {
   const { db, configured, authReady, userEmail, role, error, signOut, ready } = useData();
   const pathname = usePathname() || "/";
-  const businessName = db.settings.businessName.trim() || "Ehsan KGS Hardware";
+  const businessName = (db.settings?.businessName ?? "").trim() || "Ehsan KGS Hardware";
   if (!configured) return <SetupScreen />;
   if (!authReady) return <div className="flex min-h-screen items-center justify-center bg-[#023f30] font-bold text-white">Loading…</div>;
   if (!userEmail) return <LoginScreen />;
@@ -18,7 +18,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return <div className="min-h-screen bg-[#f0f7f3]">
     <header className="no-print sticky top-0 z-40 bg-[#023f30] text-white shadow">
       <div className="mx-auto flex w-full max-w-[1400px] items-center gap-3 px-3 pt-3 sm:px-4">
-        <div className="shrink-0 rounded-lg bg-white px-2 py-1">{ }<img src="/kgs-logo.png" alt="KGS logo" className="h-11 w-24 object-contain" /></div>
+        <div className="shrink-0 rounded-lg bg-white px-2 py-1"><img src="/kgs-logo.png" alt="KGS logo" className="h-11 w-24 object-contain" /></div>
         <div className="min-w-0 flex-1"><div className="truncate text-lg font-bold leading-tight sm:text-xl">{businessName}</div>
         <div className="truncate text-xs leading-tight text-green-100 sm:text-sm">Hardware Gujranwala · PTCL 0554808273 · {userEmail}{role ? ` · ${ROLE_LABELS[role]}` : ""}</div></div>
         <button type="button" onClick={() => void signOut()} className="shrink-0 rounded-full border border-white/60 px-4 py-2 text-sm font-semibold hover:bg-white/10">Logout</button>
