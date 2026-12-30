@@ -12,24 +12,29 @@ export function DashboardModule() {
   const canPurchases = role !== "sales_operator";
 
   const stats = useMemo(() => {
-    const salesTotal = db.sales.reduce((s, r) => s + saleTotal(r), 0);
-    const purchasesTotal = db.purchases.reduce((s, r) => s + purchaseTotal(r), 0);
+    const sales = Array.isArray(db.sales) ? db.sales : [];
+    const purchases = Array.isArray(db.purchases) ? db.purchases : [];
+    const receivables = Array.isArray(db.receivables) ? db.receivables : [];
+    const payables = Array.isArray(db.payables) ? db.payables : [];
+    const products = Array.isArray(db.products) ? db.products : [];
+    const salesTotal = sales.reduce((s, r) => s + saleTotal(r), 0);
+    const purchasesTotal = purchases.reduce((s, r) => s + purchaseTotal(r), 0);
     // lib/calc: unpaid sale/purchase balances + outstanding receivables/payables.
     const receivable = receivableTotal(db);
     const payable = payableTotal(db);
-    const stockRows = db.products.map((p) => ({ product: p, qty: currentQty(db, p) }));
+    const stockRows = products.map((p) => ({ product: p, qty: currentQty(db, p) }));
     const lowStock = stockRows.filter((r) => r.qty <= num(r.product.minQty));
     const overdue =
-      db.sales.filter((r) => isOverdue(r.dueDate, saleBalance(r))).length +
-      db.purchases.filter((r) => isOverdue(r.dueDate, purchaseBalance(r))).length +
-      db.receivables.filter((r) => isOverdue(r.dueDate, receivableBalance(r))).length +
-      db.payables.filter((r) => isOverdue(r.dueDate, payableBalance(r))).length;
+      sales.filter((r) => isOverdue(r.dueDate, saleBalance(r))).length +
+      purchases.filter((r) => isOverdue(r.dueDate, purchaseBalance(r))).length +
+      receivables.filter((r) => isOverdue(r.dueDate, receivableBalance(r))).length +
+      payables.filter((r) => isOverdue(r.dueDate, payableBalance(r))).length;
     return { salesTotal, purchasesTotal, receivable, payable, stockValue: stockValue(db), lowStock, overdue };
   }, [db]);
 
-  const productName = (id: unknown) => db.products.find((p) => p.id === id)?.name ?? '—';
-  const recentSales = byDateDesc(db.sales).slice(0, 8);
-  const recentPurchases = byDateDesc(db.purchases).slice(0, 8);
+  const productName = (id: unknown) => (Array.isArray(db.products) ? db.products : []).find((p) => p?.id === id)?.name ?? '—';
+  const recentSales = byDateDesc(Array.isArray(db.sales) ? db.sales : []).slice(0, 8);
+  const recentPurchases = byDateDesc(Array.isArray(db.purchases) ? db.purchases : []).slice(0, 8);
 
   const cards: Array<{ label: string; value: string; danger?: boolean }> = [
     { label: 'Total Sales', value: fmtMoney(stats.salesTotal) },
