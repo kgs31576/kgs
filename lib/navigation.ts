@@ -18,6 +18,16 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Settings", href: "/settings", roles: ADMIN_MANAGER },
   { label: "Users", href: "/users", roles: ["admin"] },
 ];
+export const normalizePath = (pathname: string) => {
+  const clean = (pathname || "/").split(/[?#]/)[0] || "/";
+  return clean.length > 1 ? clean.replace(/\/+$/, "") || "/" : clean;
+};
 export const navForRole = (role: UserRole | null) => role ? NAV_ITEMS.filter((i) => i.roles.includes(role)) : [];
-export const canAccess = (role: UserRole | null, pathname: string) => !!role && NAV_ITEMS.some((i) => i.href === pathname && i.roles.includes(role));
-export const titleForPath = (pathname: string) => NAV_ITEMS.find((i) => i.href === pathname)?.label ?? "Dashboard";
+export const canAccess = (role: UserRole | null, pathname: string) => {
+  const normalized = normalizePath(pathname);
+  return !!role && NAV_ITEMS.some((i) => i.href === normalized && i.roles.includes(role));
+};
+export const titleForPath = (pathname: string) => {
+  const normalized = normalizePath(pathname);
+  return NAV_ITEMS.find((i) => i.href === normalized)?.label ?? "Dashboard";
+};
