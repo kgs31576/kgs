@@ -235,10 +235,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       };
       dbRef.current = next;
       setDb(next);
-      setReady(true);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Network error";
       setError(`Load failed: ${message}`);
+    } finally {
+      setReady(true);
     }
   }, []);
 
@@ -266,22 +267,36 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!supabase) { setAuthReady(true); return; }
-    supabase.auth.getSession().then(async ({ data }) => {
-      const user = data.session?.user;
-      setUserEmail(user?.email ?? null);
-      setUserId(user?.id ?? null);
-      if (user) { await loadProfile(user.id); await loadAll(); }
-      setAuthReady(true);
-    });
+    let active = true;
+    supabase.auth.getSession()
+      .then(async ({ data }) => {
+        if (!active) return;
+        const user = data.session?.user;
+        setUserEmail(user?.email ?? null);
+        setUserId(user?.id ?? null);
+        if (user) { await loadProfile(user.id); await loadAll(); }
+      })
+      .catch((err) => {
+        if (!active) return;
+        const message = err instanceof Error ? err.message : "Session error";
+        setError(`Session check failed: ${message}`);
+      })
+      .finally(() => { if (active) setAuthReady(true); });
     const { data: sub } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      const user = session?.user;
-      setUserEmail(user?.email ?? null);
-      setUserId(user?.id ?? null);
-      if (user) { setError(""); await loadProfile(user.id); await loadAll(); }
-      else { setRole(null); setProfiles([]); setDb(emptyDB()); setReady(false); }
-      setAuthReady(true);
+      try {
+        const user = session?.user;
+        setUserEmail(user?.email ?? null);
+        setUserId(user?.id ?? null);
+        if (user) { setError(""); await loadProfile(user.id); await loadAll(); }
+        else { setRole(null); setProfiles([]); setDb(emptyDB()); setReady(false); }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Auth update error";
+        setError(`Auth sync failed: ${message}`);
+      } finally {
+        if (active) setAuthReady(true);
+      }
     });
-    return () => sub.subscription.unsubscribe();
+    return () => { active = false; sub.subscription.unsubscribe(); };
   }, [loadAll, loadProfile]);
 
   const fail = useCallback((action: string, message: string) => {
