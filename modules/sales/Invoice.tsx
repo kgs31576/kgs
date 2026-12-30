@@ -4,6 +4,7 @@ import { useData } from '@/lib/supabase/store';
 import { money, saleBalance, receivableBalance } from '@/lib/core/calc';
 import { exportRows, importFile } from '@/lib/core/excel';
 import type { Sale } from '@/lib/core/types';
+import { normalizeNumericInput, parseNumeric } from '@/lib/core/numeric';
 
 type Line = { productId: string; qty: string; rate: string };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -115,8 +116,8 @@ export function Invoices() {
     setCustomerMsg(`${name} customer add ho gaya — Party Ledgers mein is ka ledger ban gaya hai.`);
     setTimeout(() => { addingCustomerRef.current = false; }, 300);
   }
-  const total = form.lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
-  const previous = form.previous === '' ? autoPrevious(form.party, editing ?? undefined) : Number(form.previous) || 0;
+  const total = form.lines.reduce((s, l) => s + parseNumeric(l.qty) * parseNumeric(l.rate), 0);
+  const previous = form.previous === '' ? autoPrevious(form.party, editing ?? undefined) : parseNumeric(form.previous);
 
   function openNew() { setEditing(null); sessionKeyRef.current = `invoice-${nextNo}-${++sessionCounterRef.current}`; setForm(blank()); setShowForm(true); }
   function openEdit(no: string, lines: Sale[]) {
@@ -128,15 +129,15 @@ export function Invoices() {
   }
   function save() {
     if (savingRef.current) return;
-    if (!form.party.trim() || !form.lines.some(l => l.productId && Number(l.qty) > 0)) { alert('Customer name aur kam az kam ek product line lazmi hai.'); return; }
+    if (!form.party.trim() || !form.lines.some(l => l.productId && parseNumeric(l.qty) > 0)) { alert('Customer name aur kam az kam ek product line lazmi hai.'); return; }
     savingRef.current = true; setSaving(true);
     const key = sessionKeyRef.current || `invoice-${form.invoiceNo}`;
     if (editing) db.sales.filter(s => s.invoiceNo === editing).forEach(s => remove('sales', s.id));
-    let paidLeft = Number(form.paid) || 0;
-    form.lines.filter(l => l.productId && Number(l.qty) > 0).forEach((l, i) => {
-      const lineTotal = Number(l.qty) * Number(l.rate);
+    let paidLeft = parseNumeric(form.paid);
+    form.lines.filter(l => l.productId && parseNumeric(l.qty) > 0).forEach((l, i) => {
+      const lineTotal = parseNumeric(l.qty) * parseNumeric(l.rate);
       const paid = Math.min(paidLeft, lineTotal); paidLeft -= paid;
-      add('sales', { date: form.date, party: form.party.trim(), productId: l.productId, qty: Number(l.qty), rate: Number(l.rate) || 0, paid, dueDate: '', chequeDate: '', note: '', invoiceNo: form.invoiceNo, address: form.address, saleType: form.saleType, previousBalance: previous }, `${key}-${i}`);
+      add('sales', { date: form.date, party: form.party.trim(), productId: l.productId, qty: parseNumeric(l.qty), rate: parseNumeric(l.rate), paid, dueDate: '', chequeDate: '', note: '', invoiceNo: form.invoiceNo, address: form.address, saleType: form.saleType, previousBalance: previous }, `${key}-${i}`);
     });
     setTimeout(() => { savingRef.current = false; setSaving(false); setShowForm(false); }, 300);
   }
@@ -175,15 +176,15 @@ export function Invoices() {
             <div><label className={labelCls}>Invoice No</label><input className={inputCls} value={form.invoiceNo} onChange={e => setForm({ ...form, invoiceNo: e.target.value })} /></div>
             <div><label className={labelCls}>Date</label><input type="date" className={inputCls} value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} /></div>
             <div><label className={labelCls}>Sale Type</label><select className={inputCls} value={form.saleType} onChange={e => setForm({ ...form, saleType: e.target.value })}><option>Inter City Sale</option><option>Local Sale</option><option>Cash Sale</option><option>Credit Sale</option></select></div>
-            <div><label className={labelCls}>Paid</label><input type="number" className={inputCls} value={form.paid} onChange={e => setForm({ ...form, paid: e.target.value })} /></div>
+            <div><label className={labelCls}>Paid</label><input type="text" inputMode="decimal" autoComplete="off" placeholder="Type paid amount" className={inputCls} value={form.paid} onFocus={e => e.target.select()} onChange={e => setForm({ ...form, paid: normalizeNumericInput(e.target.value) })} /></div>
           </div>
           <div className="mt-4 space-y-2">
             {form.lines.map((l, i) => (
               <div key={i} className="grid grid-cols-[1fr_90px_110px_110px_auto] items-end gap-2">
                 <div><label className={labelCls}>Product</label><select className={inputCls} value={l.productId} onChange={e => { const p = db.products.find(x => x.id === e.target.value); const lines = [...form.lines]; lines[i] = { ...l, productId: e.target.value, rate: p ? String(p.sellPrice) : l.rate }; setForm({ ...form, lines }); }}>{db.products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
-                <div><label className={labelCls}>QTY</label><input type="number" className={inputCls} value={l.qty} onChange={e => { const lines = [...form.lines]; lines[i] = { ...l, qty: e.target.value }; setForm({ ...form, lines }); }} /></div>
-                <div><label className={labelCls}>RATE</label><input type="number" className={inputCls} value={l.rate} onChange={e => { const lines = [...form.lines]; lines[i] = { ...l, rate: e.target.value }; setForm({ ...form, lines }); }} /></div>
-                <div className="pb-2 text-right font-semibold">{money((Number(l.qty) || 0) * (Number(l.rate) || 0))}</div>
+                <div><label className={labelCls}>QTY</label><input type="text" inputMode="decimal" autoComplete="off" placeholder="Type qty" className={inputCls} value={l.qty} onFocus={e => e.target.select()} onChange={e => { const lines = [...form.lines]; lines[i] = { ...l, qty: normalizeNumericInput(e.target.value) }; setForm({ ...form, lines }); }} /></div>
+                <div><label className={labelCls}>RATE</label><input type="text" inputMode="decimal" autoComplete="off" placeholder="Type rate" className={inputCls} value={l.rate} onFocus={e => e.target.select()} onChange={e => { const lines = [...form.lines]; lines[i] = { ...l, rate: normalizeNumericInput(e.target.value) }; setForm({ ...form, lines }); }} /></div>
+                <div className="pb-2 text-right font-semibold">{money(parseNumeric(l.qty) * parseNumeric(l.rate))}</div>
                 <button className="rounded bg-red-50 px-3 py-2 text-red-700" onClick={() => setForm({ ...form, lines: form.lines.filter((_, x) => x !== i) })}>Delete</button>
               </div>
             ))}
@@ -191,7 +192,7 @@ export function Invoices() {
           <button className="mt-3 rounded border border-green-700 px-4 py-2 font-semibold text-green-800" onClick={() => setForm({ ...form, lines: [...form.lines, { productId: db.products[0]?.id ?? '', qty: '', rate: '' }] })}>+ Add Product Line</button>
           <div className="mt-4 grid gap-2 text-right font-bold sm:grid-cols-3">
             <span>TOTAL: {money(total)}</span>
-            <label className="font-normal">PREVIOUS <input type="number" className="w-32 rounded border px-2 py-1" placeholder={String(previous)} value={form.previous} onChange={e => setForm({ ...form, previous: e.target.value })} /></label>
+            <label className="font-normal">PREVIOUS <input type="text" inputMode="decimal" autoComplete="off" className="w-32 rounded border px-2 py-1" placeholder={String(previous)} value={form.previous} onFocus={e => e.target.select()} onChange={e => setForm({ ...form, previous: normalizeNumericInput(e.target.value) })} /></label>
             <span>GRAND TOTAL: {money(total + previous)}</span>
           </div>
           <div className="mt-4 flex gap-2">

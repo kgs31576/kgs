@@ -19,6 +19,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useData } from '@/lib/supabase/store';
 import { exportRows, importFile } from '@/lib/core/excel';
+import { normalizeNumericInput } from '@/lib/core/numeric';
 import type { CollectionName } from '@/lib/core/types';
 
 export type CrudRow = { id: string } & Record<string, unknown>;
@@ -547,12 +548,13 @@ export function CrudSection(props: CrudSectionProps) {
                   ) : (
                     <input
                       className={inputCls}
-                      type={f.type ?? 'text'}
+                      type={f.type === 'number' ? 'text' : (f.type ?? 'text')}
                       inputMode={f.type === 'number' ? 'decimal' : undefined}
-                      min={f.type === 'number' ? 0 : undefined}
-                      step={f.type === 'number' ? 'any' : undefined}
+                      autoComplete="off"
+                      placeholder={f.type === 'number' ? `Type ${f.label.toLowerCase()}` : undefined}
                       value={values[f.key] ?? ''}
-                      onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
+                      onFocus={f.type === 'number' ? (e) => e.target.select() : undefined}
+                      onChange={(e) => setValues((v) => ({ ...v, [f.key]: f.type === 'number' ? normalizeNumericInput(e.target.value) : e.target.value }))}
                     />
                   )}
                   {errors[f.key] ? <span className="mt-1 block text-xs text-red-600">{errors[f.key]}</span> : null}

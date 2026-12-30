@@ -13,6 +13,7 @@ import {
   type PartyLedger,
 } from "@/lib/core/ledger";
 import { exportRows } from "@/lib/core/excel";
+import { normalizeNumericInput, parseNumeric } from "@/lib/core/numeric";
 import { SummaryCard } from "@/modules/shared/SummaryCard";
 import { moneyFormat } from "@/modules/shared/helpers";
 import type { PartyType } from "@/lib/core/types";
@@ -151,7 +152,7 @@ export function LedgersModule() {
 
   function saveEntry() {
     if (entrySavingRef.current || !selected?.stored) return;
-    const amount = Number(entryForm.amount);
+    const amount = parseNumeric(entryForm.amount);
     if (!entryForm.date || !Number.isFinite(amount) || amount <= 0) {
       setMessage("Date aur amount (0 se zyada) lazmi hai.");
       return;
@@ -494,7 +495,7 @@ export function LedgersModule() {
               </label>
               <label className="block text-sm text-gray-700">
                 <span className="mb-1 block font-medium">Amount *</span>
-                <input type="number" min={0} step="any" className={inputCls} value={entryForm.amount} onChange={(e) => setEntryForm({ ...entryForm, amount: e.target.value })} placeholder="e.g. 50000" />
+                <input type="text" inputMode="decimal" autoComplete="off" className={inputCls} value={entryForm.amount} onFocus={(e) => e.target.select()} onChange={(e) => setEntryForm({ ...entryForm, amount: normalizeNumericInput(e.target.value) })} placeholder="Type amount e.g. 50000" />
               </label>
               <label className="block text-sm text-gray-700">
                 <span className="mb-1 block font-medium">Description</span>
