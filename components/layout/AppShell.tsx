@@ -3,13 +3,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { useData, ROLE_LABELS } from "@/lib/supabase/store";
-import { canAccess, navForRole, titleForPath } from "@/lib/navigation";
+import { canAccess, navForRole, normalizePath, titleForPath } from "@/lib/navigation";
 import { LoginScreen } from "@/components/auth/LoginScreen";
 import { SetupScreen } from "@/components/auth/SetupScreen";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { db, configured, authReady, userEmail, role, error, signOut, ready } = useData();
-  const pathname = usePathname() || "/";
+  const pathname = normalizePath(usePathname() || "/");
   const businessName = (db.settings?.businessName ?? "").trim() || "Ehsan KGS Hardware";
   if (!configured) return <SetupScreen />;
   if (!authReady) return <div className="flex min-h-screen items-center justify-center bg-[#023f30] font-bold text-white">Loading…</div>;
@@ -30,7 +30,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <main className="mx-auto w-full max-w-[1400px] px-3 py-4 sm:px-4 sm:py-5">
       {error && <div className="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">{error}</div>}
       {!ready ? <p className="font-semibold text-[#023f30]">Loading data from Supabase…</p> :
-        !canAccess(role, pathname) ? <p className="font-semibold text-red-700">This module is not available for your role.</p> :
+        !canAccess(role, pathname) ? (error && !role ? null : <p className="font-semibold text-red-700">This module is not available for your role.</p>) :
         <><h1 className="mb-4 text-xl font-bold text-[#023f30] sm:text-2xl">{titleForPath(pathname)}</h1>{children}</>}
     </main>
   </div>;
