@@ -215,26 +215,31 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (!supabase) return;
     const next = emptyDB();
     let ledgerOk = true;
-    for (const coll of COLLECTIONS) {
-      const { data, error: e } = await supabase.from(TABLE_MAP[coll]).select("*").order("created_at");
-      if (e) {
-        // Party-ledger tables may not exist yet (SQL not run). Keep every
-        // other module working; ledgers still build from party names.
-        if (OPTIONAL_COLLECTIONS.has(coll)) { ledgerOk = false; continue; }
-        setError(`Load failed (${coll}): ${e.message}. Did you run supabase-setup.sql?`); return;
+    try {
+      for (const coll of COLLECTIONS) {
+        const { data, error: e } = await supabase.from(TABLE_MAP[coll]).select("*").order("created_at");
+        if (e) {
+          // Party-ledger tables may not exist yet (SQL not run). Keep every
+          // other module working; ledgers still build from party names.
+          if (OPTIONAL_COLLECTIONS.has(coll)) { ledgerOk = false; continue; }
+          setError(`Load failed (${coll}): ${e.message}. Did you run supabase-setup.sql?`); return;
+        }
+        (next[coll] as unknown[]) = (data ?? []).map((r) => fromRow(coll, r as Record<string, unknown>));
       }
-      (next[coll] as unknown[]) = (data ?? []).map((r) => fromRow(coll, r as Record<string, unknown>));
+      ledgerReadyRef.current = ledgerOk;
+      setLedgerReady(ledgerOk);
+      const { data: s } = await supabase.from("business_settings").select("*").eq("id", 1).maybeSingle();
+      if (s) next.settings = {
+        businessName: s.business_name || "Ehsan KGS Hardware",
+        owner: s.owner || "", phone: s.phone || "", address: s.address || "",
+      };
+      dbRef.current = next;
+      setDb(next);
+      setReady(true);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Network error";
+      setError(`Load failed: ${message}`);
     }
-    ledgerReadyRef.current = ledgerOk;
-    setLedgerReady(ledgerOk);
-    const { data: s } = await supabase.from("business_settings").select("*").eq("id", 1).maybeSingle();
-    if (s) next.settings = {
-      businessName: s.business_name || "Ehsan KGS Hardware",
-      owner: s.owner || "", phone: s.phone || "", address: s.address || "",
-    };
-    dbRef.current = next;
-    setDb(next);
-    setReady(true);
   }, []);
 
   useEffect(() => { dbRef.current = db; }, [db]);
